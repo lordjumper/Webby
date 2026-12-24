@@ -1,0 +1,293 @@
+import { h, icon, loadIcons, $, clone, fmtSize, drag, clamp } from './util.js';
+import * as M from './model.js';
+import * as st from './store.js';
+import * as C from './components.js';
+import { call } from './host.js';
+import { BREAKPOINTS } from './generate.js';
+import { initCanvas, setZoom, canvas, editText, isEditing, endEdit, dropPoint, showDrop, layout, elOf } from './canvas.js';
+import { initLeft, dropFiles, nodeFor } from './left.js';
+import { initInspector, showTab } from './inspector.js';
+import { initTimeline, toggleTimeline, play, step, keysPicked, pickKeys, pickAllKeys, deleteKeys, copyKeys, pasteKeys, nudgeKeys } from './timeline.js';
+import { initCode, openCode, closeCode, codeOpen } from './code.js';
+import { buildSite, finishSite } from './exporter.js';
+import { problems } from './integrations.js';
+import { TEMPLATES } from './elements.js';
+import { langsOf, langName, checkRedirects, onlyOnce, phrases, said } from './output.js';
+import { pageFile } from './exporter.js';
+import { assetPath } from './shrink.js';
+import { historyDialog, translateDialog, publishDialog } from './screens.js';
+import { importDialog } from './importer.js';
+import { initBoard, showBoard, boardOpen, fit } from './board.js';
+import { iconBtn, menu, dialog, toast, toggle, row, closePopover, popoverOpen } from './controls.js';
+const { state } = st;
+let info, previewing = null;
+
+const setTheme = (dark) => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; };
+
+const WIDTHS = { left: [244, 200, 480], right: [288, 240, 520] };
+let panels = {};
+const tabTo = (t) => { setPanel('right', true); showTab(t); };
+function drawPanels() {
+  for (const side of ['left', 'right']) {
+    const w = panels[side] || WIDTHS[side][0], shut = !!panels[`${side}Shut`];
+    $('#app').classList.toggle(`no-${side}`, shut); document.documentElement.style.setProperty(`--${side}-w`, `${w}px`);
+    const grip = $(`.for-${side}`); if (grip) grip.setAttribute('aria-valuenow', shut ? 0 : w);
+  }
+  layout(); topSoon();
+}
+const keepPanels = () => { info.prefs = { ...info.prefs, panels }; call('app.prefs', { prefs: info.prefs }).catch(() => {}); };
+function setPanel(side, on) { if (!panels[`${side}Shut`] === on) return; panels = { ...panels, [`${side}Shut`]: !on }; drawPanels(); keepPanels(); }
+function panelSizer(side) {
+  const [normal, min, max] = WIDTHS[side], dir = side === 'left' ? 1 : -1;
+  const to = (w) => { panels = { ...panels, ...(w < min * 0.6 ? { [`${side}Shut`]: true } : { [side]: Math.round(clamp(w, min, Math.min(max, innerWidth * 0.4))), [`${side}Shut`]: false }) }; drawPanels(); };
+  let last = 0;
+  const now = () => (panels[`${side}Shut`] ? 0 : $(`#${side}`).offsetWidth);
+  $('#app').append(h('div', { class: `vsizer for-${side}`, role: 'separator', tabindex: 0, title: 'Drag to resize, double-click to reset', 'aria-label': `Resize the ${side} panel`, 'aria-orientation': 'vertical', 'aria-valuemin': 0, 'aria-valuemax': max,
+    onpointerdown: (e) => { if (e.button !== 0) return; if (e.timeStamp - last < 400) { last = 0; to(normal); return keepPanels(); } last = e.timeStamp; const w0 = now(); drag(e, { cursor: 'ew-resize', move: (dx) => { if (Math.abs(dx) > 2) last = 0; if (dx || !last) to(w0 + dx * dir); }, up: keepPanels }); },
+    onkeydown: (e) => { const k = { ArrowLeft: -16, ArrowRight: 16 }[e.key]; if (!k) return; e.preventDefault(); e.stopPropagation(); const w = now() + k * dir; to(!now() && k * dir > 0 ? min : w < min ? 0 : w); keepPanels(); } }));
+}
+
+const fail = (e) => toast(e.message || String(e));
+
+async function boot() {
+  await loadIcons();
+  info = await call('app.info');
+  setTheme(info.dark); panels = { ...info.prefs?.panels };
+  $('#app').hidden = false;
+  await initCanvas($('#stage'));
+  initLeft($('#left'), $('#rail')); initInspector($('#right')); initTimeline($('#timeline')); initCode($('#code')); initBoard($('#board'));
+  st.on('allpages', () => board(true)); st.on('board', () => { layout(); top(); });
+  ['save', 'view', 'zoom', 'doc', 'page', 'panels', 'timeline'].forEach((e) => st.on(e, topSoon));
+  st.on('import', () => importDialog({ enter: null }).catch(fail)); st.on('panels', layout); st.on('settings', () => { st.select([]); tabTo('settings'); });
+  st.on('menu', contextMenu); st.on('textedit', textBar); st.on('key', onKey);
+  addEventListener('keydown', onKey);
+  sizer($('#code'), '--code-h', 160); sizer($('#timeline'), '--tl-h', 130);
+  panelSizer('left'); panelSizer('right'); drawPanels();
+  st.on('rail', (same) => setPanel('left', !(same && !panels.leftShut))); st.on('data', () => setPanel('left', true));
+  $('#stage').addEventListener('pointerdown', () => { if (keysPicked()) pickKeys([]); }, true);
+  fileDrops();
+  if (info.open) { try { return enter(await call('project.open', { path: info.open })); } catch (e) { fail(e); } }
+  start();
+}
+window.webbyFlush = async () => { if (isEditing()) endEdit(); if (st.saveState !== 'saved') await st.saveNow(); return true; };
+
+async function start() {
+  if (state.project) { try { await window.webbyFlush(); } catch { return; } info = await call('app.info'); }
+  exitPreview(); showBoard(false); closeCode(); state.project = null; $('#app').classList.add('away');
+  const el = $('#start'); el.hidden = false;
+  const themes = [['system', 'monitor', 'Match Windows'], ['light', 'sun', 'Light'], ['dark', 'moon', 'Dark']];
+  el.replaceChildren(h('div', { class: 'start-in' },
+    h('header', {}, h('h1', {}, 'Webby'), h('span', { class: 'grow' }), h('button', { class: 'btn', onclick: () => importDialog({ enter }).catch(fail) }, icon('import', 15), 'Bring in a site'), h('button', { class: 'btn', onclick: () => open() }, icon('folder-open', 15), 'Open a project'), themeBtn(themes)),
+    ...projects(),
+    h('h2', {}, 'Start something new'),
+    h('div', { class: 'tpls' }, TEMPLATES.map((t) => h('button', { class: 'tpl', onclick: () => create(t) }, thumb(t), h('strong', {}, t.name), h('small', {}, t.note))))));
+}
+let allProjects = false;
+function projects() {
+  const l = info.recent, some = allProjects ? l : l.slice(0, 5); if (!l.length) return [];
+  return [h('h2', {}, 'Your projects'), h('div', { class: 'recents' }, some.map((r) => h('div', { class: 'rec-row' }, h('button', { class: 'grow', onclick: () => open(r.path) }, h('strong', {}, r.name), h('small', { title: r.path }, r.path), h('time', {}, ago(r.at))), iconBtn('x', `Remove ${r.name} from this list`, async () => { await call('recent.remove', { path: r.path }); info = await call('app.info'); start(); }, { size: 14 }))),
+    l.length > some.length ? h('button', { class: 'rec-more', onclick: () => { allProjects = true; start(); } }, `Show all ${l.length}`) : null)];
+}
+function themeBtn(list) { return iconBtn('sun-moon', 'Appearance', (e) => menu(e.currentTarget, list.map(([k, ic, l]) => [l, async () => { const r = await call('app.theme', { theme: k }); info.theme = k; info.dark = r.dark; setTheme(r.dark); }, { on: info.theme === k }]))); }
+function thumb(t) {
+  if (!t.theme) return h('div', { class: 'tthumb blank' }, icon('plus', 26));
+  return h('div', { class: 'tthumb', style: { backgroundImage: `url("img/templates/${t.key}.jpg")` } });
+}
+const ago = (t) => { const d = Math.floor((Date.now() - t) / 864e5); return d < 1 ? 'Today' : d === 1 ? 'Yesterday' : d < 30 ? `${d} days ago` : new Date(t).toLocaleDateString(); };
+function create(t) {
+  const i = h('input', { class: 'in', value: t.key === 'blank' ? 'My site' : t.name });
+  dialog('Name your site', h('label', { class: 'field' }, 'Name', i, h('small', {}, `Saved in ${info.projectsDir}`)), [['Cancel', () => {}], ['Create', async () => {
+    const pr = M.newProject(i.value.trim() || 'My site', t.theme || undefined); pr.smooth = !!t.smooth;
+    M.newPage(pr, 'Home', t.sections()); t.setup?.(pr);
+    try { enter(await call('project.create', { name: pr.name, json: JSON.stringify(pr) })); } catch (e) { fail(e); return false; }
+  }, 'primary']]);
+  i.select(); i.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.querySelector('.dialog .primary').click(); });
+}
+async function open(path) { try { const r = await call('project.open', path ? { path } : {}); if (r) enter(r); } catch (e) { fail(e); } }
+function enter(res) {
+  $('#start').hidden = true; $('#app').classList.remove('away');
+  st.load(res); showTab('design'); layout(); top();
+}
+
+let queued = 0;
+const topSoon = () => { if (!queued) queued = requestAnimationFrame(() => { queued = 0; top(); }); };
+function top() {
+  if (!state.project) return;
+  const save = { saved: ['cloud-check', 'Saved'], dirty: ['pencil', 'Saving…'], saving: ['pencil', 'Saving…'], error: ['triangle-alert', 'Not saved. Click to retry'] }[st.saveState];
+  $('#top').replaceChildren(
+    h('div', { class: 'tl' }, h('button', { class: 'brand', title: 'Menu', onclick: (e) => menu(e.currentTarget, [['Back to start', start, { icon: 'arrow-left' }], ['Save', () => st.saveNow().catch(() => {}), { icon: 'save', key: 'Ctrl S' }], ['Versions', () => historyDialog().catch(fail), { icon: 'history' }], ['Show project folder', () => call('shell.folder'), { icon: 'folder-open' }], ['Page and site settings', () => st.emit('settings'), { icon: 'settings-2' }], ['Keyboard shortcuts', shortcuts, { icon: 'keyboard' }], '-', ...[['system', 'Match Windows'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => [l, async () => { const r = await call('app.theme', { theme: k }); info.theme = k; setTheme(r.dark); }, { on: info.theme === k }])]) }, icon('menu', 17)),
+      h('strong', { class: 'clip' }, state.project.name), state.project.pages.length > 1 ? h('span', { class: 'dimtext clip' }, st.page().name) : null, h('button', { class: `savemark ${st.saveState}`, title: save[1], 'aria-label': save[1], onclick: () => st.saveNow().catch(() => {}) }, icon(save[0], 14))),
+    h('div', { class: 'tc2' }, h('div', { class: 'seg' }, Object.entries(BREAKPOINTS).map(([k, b]) => h('button', { class: state.bp === k ? 'on' : '', title: b.label, 'aria-label': b.label, onclick: () => { st.setBp(k); sizePreview(); } }, icon({ desktop: 'monitor', tablet: 'tablet', mobile: 'smartphone' }[k], 16)))),
+      previewing ? null : [state.project.dark?.on ? iconBtn(state.look ? 'sun' : 'moon', state.look ? 'Show the usual look' : 'Show the other look', () => st.setLook(state.look ? '' : 'other'), { on: !!state.look }) : null, langsOf(state.project).length ? h('button', { class: `zoom ${state.lang ? 'lit' : ''}`, title: 'Language you are editing', onclick: (e) => menu(e.currentTarget, [['', langName(state.project.lang || 'en')], ...langsOf(state.project).map((l) => [l.code, l.name])].map(([c, l]) => [l, () => st.setLang(c), { on: state.lang === c }]).concat(['-', ['Translate…', () => translateDialog(), { icon: 'languages' }]])) }, icon('languages', 14), (state.lang || state.project.lang || 'en').toUpperCase()) : null, iconBtn('layout-dashboard', 'See all pages (Ctrl Shift O)', () => board(), { on: boardOpen() }), iconBtn('undo-2', 'Undo', st.doUndo, { disabled: !st.canUndo() }), iconBtn('redo-2', 'Redo', st.doRedo, { disabled: !st.canRedo() }), boardOpen() ? null : h('button', { class: 'zoom', title: 'Zoom (Ctrl + wheel)', onclick: (e) => menu(e.currentTarget, [['Fit', () => setZoom(0)], ['50%', () => setZoom(0.5)], ['75%', () => setZoom(0.75)], ['100%', () => setZoom(1)], ['150%', () => setZoom(1.5)]]) }, `${Math.round(canvas.zoom * 100)}%`)]),
+    h('div', { class: 'tr' }, previewing ? [h('button', { class: 'btn', onclick: () => call('preview.browser', { name: previewing.name }).catch(fail) }, icon('external-link', 15), 'Open in browser'), h('button', { class: 'btn', onclick: exitPreview }, 'Back to editing')]
+      : [boardOpen() ? h('button', { class: 'btn', onclick: () => board(false) }, 'Back to editing') : [iconBtn('panel-left', 'Left panel', () => setPanel('left', !!panels.leftShut), { on: !panels.leftShut }), iconBtn('panel-right', 'Right panel', () => setPanel('right', !!panels.rightShut), { on: !panels.rightShut }), iconBtn('square-dashed-kanban', 'Animation timeline', () => toggleTimeline(), { on: state.timeline.open }), iconBtn('code', 'Code', () => (codeOpen() ? closeCode() : openCode()), { on: codeOpen() })], h('button', { class: 'btn', title: 'Ctrl P', onclick: preview }, icon('play', 14), 'Preview')], h('button', { class: 'btn', title: 'Ctrl E', onclick: exportDialog }, 'Export'), h('button', { class: 'btn primary', title: 'Ctrl Shift P', onclick: publish }, 'Publish')));
+}
+
+function board(on = !boardOpen()) { if (isEditing()) endEdit(); if (previewing) exitPreview(); showBoard(on); if (!on) layout(); top(); }
+
+async function preview() {
+  if (boardOpen()) board(false);
+  if (isEditing()) endEdit();
+  try { previewing = await call('preview.write', buildSite({ preview: true })); } catch (e) { return fail(e); }
+  const f = h('iframe', { title: 'Preview', src: `${previewing.url}${state.lang && !onlyOnce(state.project, st.page()) ? `${state.lang}/` : ''}${pageFile(st.page())}`, allow: 'autoplay; fullscreen' });
+  $('#preview').replaceChildren(f); $('#preview').hidden = false; $('#app').classList.add('previewing');
+  sizePreview(); top(); f.focus();
+}
+function sizePreview() { const f = $('#preview iframe'); if (f) f.style.width = state.bp === 'desktop' ? '100%' : `${BREAKPOINTS[state.bp].width}px`; }
+function exitPreview() { if (!previewing) return; previewing = null; $('#preview').replaceChildren(); $('#preview').hidden = true; $('#app').classList.remove('previewing'); top(); layout(); }
+
+function publish() {
+  if (isEditing()) endEdit();
+  publishDialog({ checks, prefs: info.prefs || {}, keepPrefs: (x) => { info.prefs = { ...info.prefs, ...x }; call('app.prefs', { prefs: info.prefs }).catch(() => {}); } }).catch(fail);
+}
+function checks() {
+  const w = problems(state.project).map((t) => [t, () => st.emit('data')]), pr = state.project, set = () => st.emit('settings');
+  checkRedirects(pr).bad.forEach((b) => w.push([`Redirect ${b.i + 1} is left out: ${b.why}`, set]));
+  for (const l of langsOf(pr)) { const n = pr.pages.filter((p) => !onlyOnce(pr, p)).reduce((s, p) => s + phrases(p.root).filter((x) => !said(x, l.code)).length, 0); if (n) w.push([`${n} piece${n > 1 ? 's' : ''} of text not in ${l.name} yet`, () => translateDialog(l.code)]); }
+  if (langsOf(pr).length && !pr.url) w.push(['Add your web address so search engines can match up the languages', set]);
+  for (const p of state.project.pages) M.walk(p.root, (n) => {
+    if (n.hidden) return false;
+    const go = () => { if (boardOpen()) board(false); if (st.page() !== p) st.goPage(p.id); st.select(n.id); tabTo('settings'); };
+    if (n.fx['look-toggle'] && !pr.dark?.on) w.push([`${n.name} on ${p.name} needs dark mode, in Theme`, go]);
+    if (n.fx.langs && !langsOf(pr).length) w.push([`${n.name} on ${p.name} has no languages to show`, set]);
+    if (n.fx['show-field'] || n.fx.post) return;
+    if (['image', 'video'].includes(n.type) && !n.attrs.src) w.push([`${n.name} on ${p.name} has no file`, go]);
+    else if (n.type === 'image' && !n.attrs.alt) w.push([`${n.name} on ${p.name} has no description`, go]);
+    if (n.type === 'form' && !n.attrs.action && !n.fx['auth-form'] && !(n.fx.save && (n.fx.save.table || n.fx.save.connect))) w.push([`${n.name} on ${p.name} doesn't send anywhere yet`, go]);
+    if (n.type === 'frames' && !n.fx.frames.images.length) w.push([`${n.name} on ${p.name} has no frames`, go]);
+  });
+  return w;
+}
+async function exportDialog() {
+  if (isEditing()) endEdit();
+  let site; try { site = await finishSite(); } catch (e) { return fail(e); }
+  const prefs = { zip: false, ...(info.prefs || {}) }, pr = state.project, warn = checks();
+  let dir = prefs.dir || info.projectsDir.replace(/Webby Projects$/, 'Webby Exports');
+  const name = h('input', { class: 'in', value: pr.name.replace(/[<>:"/\\|?*]/g, '-') }), where = h('button', { class: 'in filebtn', title: dir, onclick: async () => { const d = await call('export.pick'); if (d) { dir = d; where.firstChild.textContent = d; } } }, h('span', {}, dir));
+  const paths = [...site.files.map((f) => f.path), ...site.runtime.map((r) => r.to), ...site.assets.map((x) => (site.assetRoot ? `${site.assetRoot}/${assetPath(x)}` : assetPath(x)))], tree = {};
+  paths.forEach((p) => { const s = p.split('/'), f = s.pop(); (tree[s.join('/')] ||= []).push(f); });
+  let zipBtn; const zipRow = () => { const t = toggle({ value: prefs.zip, label: 'Also make a .zip', set: (v) => { prefs.zip = v; const n = zipRow(); zipBtn.replaceWith(n); zipBtn = n; } }); return t; }; zipBtn = zipRow(); const shrinkRow = () => { const t = toggle({ value: pr.shrink !== false, label: 'Shrink pictures', set: (v) => { st.commit(() => { state.project.shrink = v; }); t.replaceWith(shrinkRow()); } }); return t; };
+  const close = dialog('Export site', [
+    row('Folder name', name), row('Save in', where), row('Also make a .zip', zipBtn), site.assets.some((x) => /^assets\/images\/.+\.(png|jpe?g|webp)$/i.test(x)) ? [row('Shrink pictures', shrinkRow()), h('p', { class: 'hint' }, 'Large pictures are scaled to 2400 pixels and saved as WebP. The ones in your project stay as they are.')] : null,
+    h('div', { class: 'tree' }, Object.keys(tree).sort().map((d) => [d ? h('div', { class: 'td' }, icon('folder', 13), d) : null, tree[d].slice(0, 6).map((f) => h('div', { class: d ? 'tf in1' : 'tf' }, f)), tree[d].length > 6 ? h('div', { class: 'tf in1 dimtext' }, `and ${tree[d].length - 6} more`) : null])),
+    warn.length ? h('div', { class: 'warns' }, h('strong', {}, `${warn.length} thing${warn.length > 1 ? 's' : ''} to look at first`), warn.slice(0, 5).map(([t, go]) => h('button', { onclick: () => { close(); go(); } }, t)), warn.length > 5 ? h('small', {}, `and ${warn.length - 5} more`) : null) : null,
+  ], [['Cancel', () => {}], ['Export', async (shut) => {
+    try {
+      const c = await call('export.check', { dir, name: name.value });
+      if (c.exists && !c.ours && !confirm(`"${c.path}" already has files in it that Webby didn't put there. Files with the same names will be replaced. Continue?`)) return false;
+      if (state.project.shrink !== false) site = await finishSite({ shrink: true });
+      const r = await call('export.run', { ...site, dir, name: name.value, zip: prefs.zip });
+      info.prefs = { ...prefs, dir }; call('app.prefs', { prefs: info.prefs });
+      shut(); done(r, site.assetRoot, site.saved); return false;
+    } catch (e) { fail(e); return false; }
+  }, 'primary']], { width: 520 });
+}
+function done(r, web, saved) {
+  dialog('Your site is ready', [h('p', {}, `${r.count} files, ${fmtSize(r.bytes)}. ${web ? 'Deploy this folder to Vercel or Netlify. SETUP.md inside lists each step.' : 'Upload the contents of this folder to any web host.'}`), saved?.count ? h('p', {}, `Pictures went from ${fmtSize(saved.before)} to ${fmtSize(saved.after)}.`) : null, h('p', { class: 'mono pathbox' }, r.path), r.zip ? h('p', { class: 'mono pathbox' }, r.zip) : null], [['Open in browser', async () => { await call('export.serve', { path: web ? `${r.path}\\${web}` : r.path }); return false; }], ['Show folder', async () => { await call('shell.folder', { path: r.path }); return false; }], ['Done', () => {}, 'primary']], { width: 520 });
+}
+
+function contextMenu(at) {
+  const n = st.primary(), isRoot = n === st.root();
+  menu(at, isRoot ? [['Paste', st.paste, { key: 'Ctrl V', off: !state.clipboard }], ['Page settings', () => st.emit('settings')]] : [
+    M.isText(n) ? ['Edit text', () => editText(n.id), { icon: 'pencil', key: 'Enter' }] : null, ['Animate', () => { tabTo('motion'); toggleTimeline(true); }, { icon: 'diamond' }], ['Edit code', () => openCode('html', 'element'), { icon: 'code' }], '-',
+    ['Copy', st.copy, { key: 'Ctrl C' }], ['Paste', st.paste, { key: 'Ctrl V', off: !state.clipboard }], ['Duplicate', st.duplicate, { key: 'Ctrl D' }], ['Copy style', st.copyStyle, { key: 'Ctrl Alt C' }], ['Paste style', st.pasteStyle, { key: 'Ctrl Alt V', off: !state.styleClip }], '-',
+    ['Group', st.group, { key: 'Ctrl G' }], n.children?.length ? ['Ungroup', st.ungroup, { key: 'Ctrl Shift G' }] : null, ['Bring forward', () => st.arrange('up'), { key: ']' }], ['Send backward', () => st.arrange('down'), { key: '[' }], ['Select parent', selectParent, { key: 'Esc' }],
+    ['Save as my block', saveBlock, { icon: 'package' }], ...(n.comp ? [['Put on every page', () => putEverywhere(n), { icon: 'files', off: state.project.pages.length < 2 }], ['Unlink this copy', () => st.commit(() => C.unlink(n)), { icon: 'unlink' }]] : [['Make linked component', linkIt, { icon: 'link' }]]), '-', ['Delete', st.remove, { danger: true, key: 'Del' }]]);
+}
+function linkIt() {
+  const n = st.primary(), pr = state.project, i = h('input', { class: 'in', value: n.name }), many = pr.pages.length > 1;
+  dialog('Make a linked component', [h('label', { class: 'field' }, 'Name', i), h('p', { class: 'hint' }, 'Change one copy and every other copy changes with it. Find it at the top of Insert.')], [['Cancel', () => {}], ...[[many ? 'Just here' : 'Link it', false], ...(many ? [['Put on every page', true]] : [])].map(([label, all], k, l) => [label, () => {
+    let k2 = 0; st.commit(() => { const d = C.link(pr, n, i.value.trim() || n.name); if (all) k2 = C.everywhere(pr, d.id, st.page(), topOf(n)); });
+    toast(all ? `Linked, and added to ${k2} other page${k2 === 1 ? '' : 's'}.` : 'Linked. Copies of this now change together.');
+  }, k === l.length - 1 ? 'primary' : ''])]); i.select();
+}
+const topOf = (n) => M.pathTo(st.root(), n.id)[1];
+function putEverywhere(n) { let k = 0; st.commit(() => { k = C.everywhere(state.project, n.comp, st.page(), topOf(n)); }); toast(k ? `Added to ${k} page${k === 1 ? '' : 's'}.` : 'Every page already has it.'); }
+function saveBlock() {
+  const n = st.primary(), i = h('input', { class: 'in', value: n.name });
+  dialog('Save as my block', h('label', { class: 'field' }, 'Name', i, h('small', {}, 'Find it at the top of Insert.')), [['Cancel', () => {}], ['Save', () => { st.commit(() => { state.project.blocks.push({ id: Date.now(), name: i.value.trim() || n.name, node: C.plain(n) }); }); toast('Saved to My blocks.'); document.querySelector('#rail button').click(); }, 'primary']]); i.select();
+}
+const selectParent = () => { const p = M.parentOf(st.root(), st.primary().id); st.select(p && p !== st.root() ? p.id : []); };
+const SHORT = [['See all pages', 'Ctrl Shift O'], ['Select all keyframes, then all elements', 'Ctrl A'], ['Move selected keyframes', 'Left / Right, Shift for 10'], ['Hide or show side panels', 'Ctrl \\'], ['Undo / redo', 'Ctrl Z / Ctrl Y'], ['Copy, paste, duplicate', 'Ctrl C, V, D'], ['Copy / paste style', 'Ctrl Alt C / V'], ['Group / ungroup', 'Ctrl G / Ctrl Shift G'], ['Layer order', '[ and ]'], ['Edit text', 'Enter or double-click'], ['Select parent', 'Esc'], ['Nudge free layers', 'Arrow keys, Shift for 10'], ['Ignore snapping', 'Hold Alt while dragging'], ['Keep proportions', 'Hold Shift while resizing'], ['Timeline play', 'Space'], ['Previous / next frame', ', and .'], ['Preview', 'Ctrl P'], ['Export', 'Ctrl E'], ['Publish', 'Ctrl Shift P'], ['Zoom', 'Ctrl + wheel, Ctrl 0 to fit']];
+const shortcuts = () => dialog('Keyboard shortcuts', h('dl', { class: 'keys' }, SHORT.map(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])));
+
+function onKey(e) {
+  const t = e.target, typing = t?.closest?.('input:not([type=range]):not([type=checkbox]), textarea, select, .cm-editor, [contenteditable=true]'), c = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (c && k === 'a' && !typing) e.preventDefault();
+  if (!state.project || document.querySelector('.dim')) return;
+  const does = (f) => { e.preventDefault(); f(); };
+  if (e.key === 'Escape' && popoverOpen()) return does(closePopover);
+  if (c && k === 's') return does(() => { t.blur?.(); st.saveNow().then(() => toast('Saved.'), () => {}); });
+  if (c && e.shiftKey && k === 'p') return does(() => { if (!previewing) publish(); });
+  if (c && k === 'p') return does(() => (previewing ? exitPreview() : preview()));
+  if (c && k === 'e') return does(exportDialog);
+  if (previewing) { if (e.key === 'Escape') exitPreview(); return; }
+  if (typing) return;
+  if (c && e.shiftKey && k === 'o') return does(() => board());
+  if (boardOpen() && !(c && (k === 'z' || k === 'y'))) { if (c && k === '0') return does(() => fit(true)); if (k === 'escape') return does(() => board(false)); return; }
+  if (c && k === 'z') return does(e.shiftKey ? st.doRedo : st.doUndo);
+  if (c && k === 'y') return does(st.doRedo);
+  if (c && k === '\\') return does(() => { const on = !!(panels.leftShut || panels.rightShut); setPanel('left', on); setPanel('right', on); });
+  if (c && k === '0') return does(() => setZoom(0));
+  if (c && e.altKey && k === 'c') return does(st.copyStyle);
+  if (c && e.altKey && k === 'v') return does(st.pasteStyle);
+  const keys = keysPicked();
+  if (c && k === 'a') return does(() => pickAllKeys() || (pickKeys([]), st.selectAll()));
+  if (c && k === 'c') return does(keys ? copyKeys : st.copy);
+  if (c && k === 'x') return does(keys ? () => { copyKeys(); deleteKeys(); } : () => { st.copy(); st.remove(); });
+  if (c && k === 'v') return does(state.keyClip ? pasteKeys : st.paste);
+  if (c && k === 'd') return does(st.duplicate);
+  if (c && k === 'g') return does(e.shiftKey ? st.ungroup : st.group);
+  if (c) return;
+  if (state.timeline.open) { if (k === ' ') { if (t.tagName === 'BUTTON') t.blur(); return does(play); } if (k === ',') return does(() => step(-1)); if (k === '.') return does(() => step(1)); }
+  if (keys) {
+    if (k === 'delete' || k === 'backspace') return does(deleteKeys);
+    if (k === 'escape') return does(() => pickKeys([]));
+    if (k === 'arrowleft' || k === 'arrowright') return does(() => nudgeKeys((k === 'arrowleft' ? -1 : 1) * (e.shiftKey ? 10 : 1)));
+  }
+  if (!state.sel.length) return;
+  if (k === 'delete' || k === 'backspace') return does(st.remove);
+  if (k === 'escape') return does(selectParent);
+  if (k === 'enter' && t.tagName !== 'BUTTON') return does(() => editText(st.primary().id));
+  if (k === ']') return does(() => st.arrange('up'));
+  if (k === '[') return does(() => st.arrange('down'));
+  const d = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
+  if (d) does(() => nudge(d, e.shiftKey ? 10 : 1));
+}
+function nudge([x, y], n) {
+  const cs = canvas.win.getComputedStyle(elOf(st.primary().id));
+  if (!['absolute', 'fixed', 'relative'].includes(cs.position)) return st.arrange(x + y > 0 ? 'up' : 'down');
+  st.commit(() => st.selected().forEach((s) => { const c = canvas.win.getComputedStyle(elOf(s.id)), o = (s.styles[state.bp] ||= {}); if (x) o.left = `${Math.round((parseFloat(c.left) || 0) + x * n)}px`; if (y) o.top = `${Math.round((parseFloat(c.top) || 0) + y * n)}px`; }), `nudge:${state.sel}`);
+}
+
+let bar;
+function textBar(el) {
+  bar?.remove(); bar = null;
+  if (!el) return;
+  const cmd = (c, v) => { canvas.doc.execCommand('styleWithCSS', false, false); canvas.doc.execCommand(c, false, v); el.focus(); };
+  const b = (ic, t, fn) => h('button', { class: 'ib', title: t, 'aria-label': t, onpointerdown: (e) => { e.preventDefault(); fn(); } }, icon(ic, 15));
+  const linkIt = () => { const s = canvas.win.getSelection(); if (s.isCollapsed) return toast('Select the words to link first.'); const r = s.getRangeAt(0).cloneRange(); const i = h('input', { class: 'in', placeholder: 'https:// or page.html', onkeydown: (e) => { if (e.key === 'Enter') { el.focus(); s.removeAllRanges(); s.addRange(r); if (i.value.trim()) cmd('createLink', i.value.trim()); i.remove(); } } }); bar.append(i); i.focus(); };
+  bar = h('div', { class: 'textbar' }, b('bold', 'Bold', () => cmd('bold')), b('italic', 'Italic', () => cmd('italic')), b('underline', 'Underline', () => cmd('underline')), b('link', 'Link', linkIt), b('remove-formatting', 'Clear formatting', () => { cmd('removeFormat'); cmd('unlink'); }), h('button', { class: 'btn small', onclick: endEdit }, 'Done'));
+  document.body.append(bar);
+  const f = $('.overlay').getBoundingClientRect(), r = el.getBoundingClientRect(), y = f.top + r.top * canvas.zoom - bar.offsetHeight - 10;
+  bar.style.left = `${clamp(f.left + r.left * canvas.zoom, 8, innerWidth - bar.offsetWidth - 8)}px`; bar.style.top = `${y < 60 ? Math.min(innerHeight - 60, f.top + r.bottom * canvas.zoom + 10) : y}px`;
+}
+
+function fileDrops() {
+  const files = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  addEventListener('dragover', (e) => { if (!files(e)) return; e.preventDefault(); if (state.project && !previewing) showDrop(dropPoint(e)?.target); });
+  addEventListener('dragleave', (e) => { if (!e.relatedTarget) showDrop(null); });
+  addEventListener('drop', async (e) => {
+    if (!files(e)) return; e.preventDefault(); showDrop(null);
+    if (!state.project || previewing) return;
+    const at = dropPoint(e), added = await dropFiles(e.dataTransfer.files);
+    if (!at) return;
+    if (added.length === 1 && at.over?.type === 'image' && added[0].startsWith('assets/images')) return st.commit(() => { at.over.attrs.src = added[0]; });
+    added.map(nodeFor).filter(Boolean).forEach((n, i) => { if (at.target.free) st.floatIn(n, at.target.free.x + i * 24, at.target.free.y + i * 24); st.insert(n, at.target.parent, at.target.index + i); });
+  });
+}
+function sizer(el, v, min) {
+  const grip = h('div', { class: 'sizer', onpointerdown: (e) => { const h0 = el.offsetHeight; drag(e, { cursor: 'ns-resize', move: (dx, dy) => { document.documentElement.style.setProperty(v, `${clamp(h0 - dy, min, innerHeight * 0.75)}px`); }, up: layout }); } });
+  el.before(grip);
+}
+boot().catch((e) => { document.body.append(h('p', { class: 'fatal' }, `Webby couldn't start: ${e.message}`)); console.error(e); });

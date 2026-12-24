@@ -1,0 +1,635 @@
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.VisualBasic.FileIO;
+using Microsoft.Win32;
+
+namespace Webby;
+
+public sealed class Bridge(MainWindow window) : IDisposable
+{
+    public const string ProjectFile = "site.webby";
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    public static string DataDir => Environment.GetEnvironmentVariable("WEBBY_DATA_DIR") is { Length: > 0 } d
+        ? d : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Webby");
+    public static string PreviewDir => Path.Combine(DataDir, "Preview");
+    private static string SettingsPath => Path.Combine(DataDir, "settings.json");
+    private static string DefaultProjectsDir => Environment.GetEnvironmentVariable("WEBBY_PROJECTS_DIR") is { Length: > 0 } d ? d : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Webby Projects");
+
+    private static readonly Dictionary<string, string[]> Kinds = new()
+    {
+        ["images"] = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico"],
+        ["video"] = [".mp4", ".webm", ".mov"],
+        ["audio"] = [".mp3", ".wav", ".ogg"],
+        ["models"] = [".fbx", ".obj", ".glb", ".gltf", ".stl"],
+        ["lottie"] = [".json"],
+        ["fonts"] = [".woff2", ".woff", ".ttf", ".otf"],
+    };
+
+    private JsonObject? _settings;
+    private string? _project;
+    private StaticServer? _server;
+
+    private JsonObject Settings
+    {
+        get
+        {
+            if (_settings is not null) return _settings;
+            try { _settings = JsonNode.Parse(File.ReadAllText(SettingsPath)) as JsonObject; } catch { }
+            return _settings ??= new JsonObject { ["theme"] = "system" };
+        }
+    }
+
+    private void SaveSettings()
+    {
+        Directory.CreateDirectory(DataDir);
+        WriteAtomic(SettingsPath, Settings.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    public bool IsDark()
+    {
+        var t = Settings["theme"]?.GetValue<string>() ?? "system";
+        if (t != "system") return t == "dark";
+        return Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0;
+    }
+
+    private void Remember(string dir, string name)
+    {
+        var list = (Settings["recent"] as JsonArray ?? [])
+            .Where(r => !string.Equals(r?["path"]?.GetValue<string>(), dir, StringComparison.OrdinalIgnoreCase))
+            .Select(r => r!.DeepClone()).Take(23).ToList();
+        list.Insert(0, new JsonObject { ["path"] = dir, ["name"] = name, ["at"] = DateTimeOffset.Now.ToUnixTimeMilliseconds() });
+        Settings["recent"] = new JsonArray([.. list]);
+        Settings["hidden"] = new JsonArray([.. Hidden().Where(p => !SamePath(p, dir)).Select(p => (JsonNode)p)]);
+        SaveSettings();
+    }
+
+    private static bool SamePath(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    private IEnumerable<string> Hidden() => (Settings["hidden"] as JsonArray ?? []).Select(p => p!.GetValue<string>());
+
+    private JsonNode[] KnownProjects()
+    {
+        var list = (Settings["recent"] as JsonArray ?? []).Where(r => File.Exists(Path.Combine(r!["path"]!.GetValue<string>(), ProjectFile))).Select(r => r!.DeepClone()).ToList();
+        try
+        {
+            var skip = list.Select(r => r["path"]!.GetValue<string>()).Concat(Hidden()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (Directory.Exists(DefaultProjectsDir))
+                foreach (var dir in Directory.EnumerateDirectories(DefaultProjectsDir).Where(d => !skip.Contains(d)))
+                {
+                    var file = new FileInfo(Path.Combine(dir, ProjectFile));
+                    if (file.Exists) list.Add(new JsonObject { ["path"] = dir, ["name"] = ProjectName(file.FullName) ?? Path.GetFileName(dir), ["at"] = new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeMilliseconds() });
+                }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return [.. list.OrderByDescending(r => r["at"]?.GetValue<long>() ?? 0)];
+    }
+
+    private static string? ProjectName(string file)
+    {
+        try
+        {
+            using var r = new StreamReader(file);
+            var buf = new char[600];
+            var m = Regex.Match(new string(buf, 0, r.ReadBlock(buf)), "^\\s*\\{\\s*\"version\"\\s*:\\s*\\d+\\s*,\\s*\"name\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\")");
+            return m.Success ? JsonSerializer.Deserialize<string>(m.Groups[1].Value) : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    public async Task<object?> CallAsync(string method, JsonObject a, List<string> dropped)
+    {
+        string? S(string k) => a[k]?.GetValue<string>();
+        switch (method)
+        {
+            case "app.info":
+                var recent = KnownProjects();
+                var arg = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(x => !x.StartsWith('-'));
+                return new JsonObject
+                {
+                    ["theme"] = Settings["theme"]?.DeepClone(), ["dark"] = IsDark(), ["recent"] = new JsonArray(recent),
+                    ["projectsDir"] = DefaultProjectsDir, ["open"] = arg, ["prefs"] = Settings["prefs"]?.DeepClone(),
+                };
+            case "app.theme":
+                Settings["theme"] = S("theme"); SaveSettings(); window.ApplyTheme(IsDark());
+                return new { dark = IsDark() };
+            case "app.prefs":
+                Settings["prefs"] = a["prefs"]?.DeepClone(); SaveSettings();
+                return true;
+            case "recent.remove":
+                Settings["hidden"] = new JsonArray([.. Hidden().Where(p => !SamePath(p, S("path"))).Append(S("path")!).Select(p => (JsonNode)p)]);
+                Settings["recent"] = new JsonArray([.. (Settings["recent"] as JsonArray ?? []).Where(r => r!["path"]!.GetValue<string>() != S("path")).Select(r => r!.DeepClone())]);
+                SaveSettings();
+                return true;
+
+            case "project.create": return Create(S("name")!, S("dir") ?? DefaultProjectsDir, S("json")!);
+            case "project.open": return Open(S("path"));
+            case "project.save":
+                var (saveTo, saveJson) = (Path.Combine(Project, ProjectFile), S("json")!);
+                try { new History(Project).BeforeSave(saveTo); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                await WriteAtomicAsync(saveTo, saveJson);
+                return true;
+            case "history.list": return new History(Project).List();
+            case "history.keep": return new History(Project).Keep(S("json")!, S("name"));
+            case "history.read": return JsonNode.Parse(new History(Project).Read(S("id")!));
+            case "history.rename": new History(Project).Rename(S("id")!, S("name")); return true;
+
+            case "assets.list": return ListAssets();
+            case "assets.import": return ImportDialog(S("kind"), a["multi"]?.GetValue<bool>() ?? true);
+            case "assets.drop": return Import(dropped);
+            case "assets.importPaths": return Import(a["paths"]!.AsArray().Select(p => p!.GetValue<string>()));
+            case "assets.delete":
+                FileSystem.DeleteFile(Inside(Project, S("path")!), UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                return true;
+
+            case "preview.write": return await PreviewAsync(a);
+            case "preview.browser":
+                Serve(Path.Combine(PreviewDir, S("name")!));
+                return _server!.Url;
+            case "export.pick":
+                var pick = new OpenFolderDialog { Title = "Choose where the exported site folder goes" };
+                return pick.ShowDialog(window) == true ? pick.FolderName : null;
+            case "export.check":
+                var target = Path.Combine(S("dir")!, S("name")!);
+                return new { path = target, exists = Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any(), ours = PreviousExport(target) is not null };
+            case "export.run": return await ExportAsync(a);
+            case "export.serve":
+                Serve(S("path")!);
+                return _server!.Url;
+
+            case "publish.info": return PublishInfo();
+            case "key.connect": return await ConnectAsync(S("service")!);
+            case "key.forget": Keys.Forget(S("service")!); return PublishInfo();
+            case "publish.unlink": RememberSite(S("host")!, null); return PublishInfo();
+            case "publish.run": return await PublishAsync(a);
+
+            case "import.page": return await ImportPageAsync(S("url")!);
+            case "import.pick": return ImportPick(a["folder"]?.GetValue<bool>() ?? false);
+            case "import.open": return OpenImport(S("path")!);
+            case "import.files": return await ImportFilesAsync([.. a["urls"]!.AsArray().Select(x => x!.GetValue<string>())]);
+            case "figma.file": return await Publisher.FigmaFileAsync(S("key")!, S("node"));
+            case "figma.fills": return await Publisher.FigmaFillsAsync(S("key")!);
+            case "figma.draw": return await Publisher.FigmaDrawAsync(S("key")!, a["ids"]!.AsArray().Select(x => x!.GetValue<string>()));
+
+            case "schema.save":
+                var schemas = Directory.CreateDirectory(Path.Combine(Project, "schema")).FullName;
+                var schemaFile = Inside(schemas, Path.GetFileName(S("name")!));
+                await File.WriteAllTextAsync(schemaFile, S("text")!);
+                return schemas;
+            case "shell.folder":
+                var folder = S("path") ?? Project;
+                if (Directory.Exists(folder)) Process.Start("explorer.exe", $"\"{folder}\"");
+                return true;
+            case "shell.url": OpenUrl(S("url")!); return true;
+            default: throw new InvalidOperationException($"Unknown method {method}");
+        }
+    }
+
+    private string Project => _project ?? throw new InvalidOperationException("No project is open.");
+
+    public static void OpenUrl(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https" or "mailto" && !u!.Host.EndsWith("webby.example"))
+            Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true });
+    }
+
+    private static string Inside(string root, string rel)
+    {
+        var full = Path.GetFullPath(Path.Combine(root, rel));
+        if (!full.StartsWith(Path.GetFullPath(root).TrimEnd('\\') + '\\', StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"Path is outside the folder: {rel}");
+        return full;
+    }
+
+    public string? ProjectAsset(string urlPath)
+    {
+        if (_project is null) return null;
+        try { var f = Inside(Path.Combine(_project, "assets"), Path.Combine(_project, urlPath.TrimStart('/'))); return File.Exists(f) ? f : null; }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private static string SafeName(string name)
+    {
+        var s = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '-' : c)).Trim(' ', '.');
+        return s == "" ? "Untitled" : s;
+    }
+
+    private static void WriteAtomic(string path, string text)
+    {
+        File.WriteAllText(path + ".tmp", text);
+        File.Move(path + ".tmp", path, true);
+    }
+
+    private readonly SemaphoreSlim _saveLock = new(1, 1);
+    private async Task WriteAtomicAsync(string path, string text)
+    {
+        await _saveLock.WaitAsync();
+        try { await File.WriteAllTextAsync(path + ".tmp", text); File.Move(path + ".tmp", path, true); }
+        finally { _saveLock.Release(); }
+    }
+
+    private object Create(string name, string parent, string json)
+    {
+        var baseName = SafeName(name);
+        var dir = Path.Combine(parent, baseName);
+        for (var i = 2; Directory.Exists(dir); i++) dir = Path.Combine(parent, $"{baseName} {i}");
+        Directory.CreateDirectory(Path.Combine(dir, "assets"));
+        WriteAtomic(Path.Combine(dir, ProjectFile), json);
+        return Open(dir)!;
+    }
+
+    private object? Open(string? path)
+    {
+        if (path is null)
+        {
+            var dlg = new OpenFileDialog { Title = "Open a Webby project", Filter = "Webby project|*.webby", InitialDirectory = Directory.Exists(DefaultProjectsDir) ? DefaultProjectsDir : null };
+            if (dlg.ShowDialog(window) != true) return null;
+            path = dlg.FileName;
+        }
+        var dir = File.Exists(path) ? Path.GetDirectoryName(Path.GetFullPath(path))! : Path.GetFullPath(path);
+        var json = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, ProjectFile)))!;
+        _project = dir;
+        Remember(dir, json["name"]?.GetValue<string>() ?? Path.GetFileName(dir));
+        return new JsonObject { ["path"] = dir, ["project"] = json, ["assets"] = JsonSerializer.SerializeToNode(ListAssets(), Json) };
+    }
+
+    private static string? KindOf(string file)
+    {
+        var ext = Path.GetExtension(file).ToLowerInvariant();
+        return Kinds.FirstOrDefault(k => k.Value.Contains(ext)).Key;
+    }
+
+    private List<object> ListAssets()
+    {
+        var root = Path.Combine(Project, "assets");
+        if (!Directory.Exists(root)) return [];
+        return [.. new DirectoryInfo(root).EnumerateFiles("*", System.IO.SearchOption.AllDirectories).OrderBy(f => f.FullName).Select(f => (object)new
+        {
+            path = Path.GetRelativePath(Project, f.FullName).Replace('\\', '/'), name = f.Name, size = f.Length, at = f.LastWriteTimeUtc.Ticks,
+            kind = Path.GetRelativePath(root, f.FullName).StartsWith("models") && KindOf(f.Name) != "models" ? "support" : KindOf(f.Name) ?? "other",
+        })];
+    }
+
+    private object ImportDialog(string? kind, bool multi)
+    {
+        string Pat(IEnumerable<string> e) => string.Join(";", e.Select(x => "*" + x));
+        var dlg = new OpenFileDialog
+        {
+            Multiselect = multi, Title = "Import files",
+            Filter = kind is not null && Kinds.TryGetValue(kind, out var exts) ? $"{kind}|{Pat(exts)}" : $"All supported files|{Pat(Kinds.Values.SelectMany(v => v))}",
+        };
+        return dlg.ShowDialog(window) == true ? Import(dlg.FileNames) : Import([]);
+    }
+
+    private object Import(IEnumerable<string> paths)
+    {
+        var added = new List<string>();
+        var skipped = new List<string>();
+        foreach (var src in paths.OrderBy(p => p, NaturalOrder.Instance))
+        {
+            var kind = KindOf(src);
+            if (kind is null || !File.Exists(src)) { skipped.Add(Path.GetFileName(src)); continue; }
+            var stem = Regex.Replace(Path.GetFileNameWithoutExtension(src).ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+            if (stem == "") stem = "file";
+            var ext = Path.GetExtension(src).ToLowerInvariant();
+            var dir = Path.Combine(Project, "assets", kind);
+            string dest;
+            if (kind == "models")
+            {
+                var folder = Path.Combine(dir, stem);
+                for (var i = 2; Directory.Exists(folder); i++) folder = Path.Combine(dir, $"{stem}-{i}");
+                Directory.CreateDirectory(folder);
+                dest = Path.Combine(folder, stem + ext);
+                File.Copy(src, dest);
+                CopyModelCompanions(src, folder);
+            }
+            else
+            {
+                Directory.CreateDirectory(dir);
+                dest = Path.Combine(dir, stem + ext);
+                for (var i = 2; File.Exists(dest); i++) dest = Path.Combine(dir, $"{stem}-{i}{ext}");
+                File.Copy(src, dest);
+            }
+            added.Add(Path.GetRelativePath(Project, dest).Replace('\\', '/'));
+        }
+        return new { added, skipped, assets = ListAssets() };
+    }
+
+    private static void CopyModelCompanions(string src, string folder)
+    {
+        var srcDir = Path.GetDirectoryName(Path.GetFullPath(src))!;
+        void Bring(string reference)
+        {
+            reference = reference.Trim().Trim('"').Replace('/', '\\');
+            var name = Path.GetFileName(reference);
+            if (name == "") return;
+            foreach (var (from, to) in new[] { (reference, reference), (name, name), ("textures\\" + name, name) })
+            {
+                if (Path.IsPathRooted(from) || from.Contains("..")) continue;
+                var f = Path.Combine(srcDir, from);
+                if (!File.Exists(f)) continue;
+                var d = Inside(folder, to);
+                Directory.CreateDirectory(Path.GetDirectoryName(d)!);
+                File.Copy(f, d, true);
+                return;
+            }
+        }
+        switch (Path.GetExtension(src).ToLowerInvariant())
+        {
+            case ".obj":
+                foreach (var line in File.ReadLines(src).Where(l => l.StartsWith("mtllib ")).Take(8).ToList())
+                {
+                    var mtl = line[7..].Trim();
+                    Bring(mtl);
+                    var m = Path.Combine(srcDir, mtl);
+                    if (!File.Exists(m)) continue;
+                    foreach (var t in File.ReadLines(m).Select(l => l.Trim()).Where(l => Regex.IsMatch(l, @"^(map_|bump|disp|norm|refl)", RegexOptions.IgnoreCase)))
+                        Bring(Regex.Replace(t, @"^\S+\s+(-\w+\s+([-\d.]+\s+)*)*", ""));
+                }
+                break;
+            case ".gltf":
+                foreach (Match m in Regex.Matches(File.ReadAllText(src), "\"uri\"\\s*:\\s*\"(?!data:)([^\"]+)\"")) Bring(Uri.UnescapeDataString(m.Groups[1].Value));
+                break;
+            case ".fbx":
+                var raw = Encoding.Latin1.GetString(File.ReadAllBytes(src));
+                var dirs = new[] { srcDir, Path.Combine(srcDir, "textures"), Path.ChangeExtension(src, ".fbm") }.Where(Directory.Exists);
+                foreach (var img in dirs.SelectMany(Directory.EnumerateFiles).Where(f => KindOf(f) == "images" || f.EndsWith(".tga", StringComparison.OrdinalIgnoreCase)))
+                    if (raw.Contains(Path.GetFileName(img), StringComparison.OrdinalIgnoreCase)) File.Copy(img, Path.Combine(folder, Path.GetFileName(img)), true);
+                break;
+        }
+    }
+
+    private async Task<List<string>> WriteSiteAsync(string dir, JsonObject a)
+    {
+        var written = new List<string>();
+        string Dest(string rel)
+        {
+            var d = Inside(dir, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(d)!);
+            written.Add(rel);
+            return d;
+        }
+        string Web(string rel) => a["assetRoot"]?.GetValue<string>() is { Length: > 0 } web ? $"{web}/{rel}" : rel;
+        foreach (var f in a["files"]!.AsArray()) await File.WriteAllTextAsync(Dest(f!["path"]!.GetValue<string>()), f["text"]!.GetValue<string>());
+        foreach (var r in a["runtime"]!.AsArray())
+            File.Copy(Inside(Path.Combine(AppContext.BaseDirectory, "ui", "runtime"), r!["from"]!.GetValue<string>()), Dest(r["to"]!.GetValue<string>()), true);
+        foreach (var c in a["assets"]!.AsArray())
+        {
+            if (c is JsonObject made) { await File.WriteAllBytesAsync(Dest(Web(made["path"]!.GetValue<string>())), Convert.FromBase64String(made["data"]!.GetValue<string>())); continue; }
+            var rel = c!.GetValue<string>();
+            var src = Inside(Project, rel);
+            if (!File.Exists(src)) continue;
+            var d = Dest(Web(rel));
+            await using var i = File.OpenRead(src);
+            await using var o = File.Create(d);
+            await i.CopyToAsync(o);
+        }
+        return written;
+    }
+
+    private async Task<object> PreviewAsync(JsonObject a)
+    {
+        // new folder per run, avoids stale caches
+        foreach (var old in new DirectoryInfo(PreviewDir).EnumerateDirectories().OrderByDescending(d => d.CreationTimeUtc).Skip(1))
+            try { old.Delete(true); } catch { }
+        var name = DateTime.Now.Ticks.ToString();
+        await WriteSiteAsync(Path.Combine(PreviewDir, name), a);
+        return new { name, url = $"https://{MainWindow.PreviewHost}/{name}/" };
+    }
+
+    private void Serve(string dir)
+    {
+        if (_server is null) _server = new StaticServer(dir); else _server.SetRoot(dir);
+        if (Environment.GetEnvironmentVariable("WEBBY_TEST") is null) Process.Start(new ProcessStartInfo(_server.Url) { UseShellExecute = true });
+    }
+
+    private string ManifestPath => Path.Combine(Project, ".webby", "exports.json");
+
+    private JsonObject Manifest()
+    {
+        try { return JsonNode.Parse(File.ReadAllText(ManifestPath)) as JsonObject ?? []; } catch { return []; }
+    }
+
+    private List<string>? PreviousExport(string dir) => (Manifest()[dir] as JsonArray)?.Select(x => x!.GetValue<string>()).ToList();
+
+    private async Task<object> ExportAsync(JsonObject a)
+    {
+        var dir = Path.Combine(a["dir"]!.GetValue<string>(), SafeName(a["name"]!.GetValue<string>()));
+        var before = PreviousExport(dir);
+        Directory.CreateDirectory(dir);
+        var written = await WriteSiteAsync(dir, a);
+        // only remove files listed in the previous export
+        foreach (var stale in (before ?? []).Except(written, StringComparer.OrdinalIgnoreCase))
+        {
+            var f = Inside(dir, stale);
+            if (File.Exists(f)) File.Delete(f);
+            for (var d = Path.GetDirectoryName(f)!; d.Length > dir.Length && Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any(); d = Path.GetDirectoryName(d)!)
+                Directory.Delete(d);
+        }
+        var m = Manifest();
+        m[dir] = new JsonArray([.. written.Select(w => (JsonNode)w)]);
+        Directory.CreateDirectory(Path.GetDirectoryName(ManifestPath)!);
+        WriteAtomic(ManifestPath, m.ToJsonString());
+
+        string? zip = null;
+        if (a["zip"]?.GetValue<bool>() == true)
+        {
+            zip = dir + ".zip";
+            using var z = new ZipArchive(File.Create(zip), ZipArchiveMode.Create);
+            foreach (var w in written.Distinct()) z.CreateEntryFromFile(Inside(dir, w), w);
+        }
+        return new { path = dir, zip, count = written.Distinct().Count(), bytes = written.Distinct().Sum(w => new FileInfo(Inside(dir, w)).Length) };
+    }
+
+    private JsonObject? SiteOf(string host) => Settings["sites"]?[Project.ToLowerInvariant()]?[host] as JsonObject;
+
+    // stored in app settings so a shared project can't publish to your sites
+    private void RememberSite(string host, JsonObject? site)
+    {
+        var all = Settings["sites"] as JsonObject; if (all is null) Settings["sites"] = all = [];
+        var mine = all[Project.ToLowerInvariant()] as JsonObject; if (mine is null) all[Project.ToLowerInvariant()] = mine = [];
+        if (site is null) mine.Remove(host); else mine[host] = site.DeepClone();
+        SaveSettings();
+    }
+
+    private JsonObject PublishInfo()
+    {
+        var o = new JsonObject();
+        foreach (var k in Keys.Services.Keys) o[k] = new JsonObject { ["connected"] = Keys.Has(k), ["account"] = Keys.Has(k) ? Settings["accounts"]?[k]?.DeepClone() : null, ["site"] = _project is null || k == "figma" ? null : SiteOf(k)?.DeepClone() };
+        return o;
+    }
+
+    private async Task<object> ConnectAsync(string service)
+    {
+        var token = Keys.Ask(window, service);
+        if (string.IsNullOrEmpty(token)) return PublishInfo();
+        if (token.Length > 1000 || token.Any(c => c < 33 || c > 126)) throw new InvalidOperationException("That doesn't look like a token.");
+        Keys.Set(service, token);
+        try
+        {
+            var who = await Publisher.CheckAsync(service);
+            if (Settings["accounts"] is not JsonObject acc) Settings["accounts"] = acc = [];
+            acc[service] = who; SaveSettings();
+        }
+        catch { Keys.Forget(service); throw; }
+        return PublishInfo();
+    }
+
+    private static readonly HashSet<string> Private = new(StringComparer.OrdinalIgnoreCase) { "SETUP.md", ".env.example", ".gitignore", "database.sql" };
+    private bool _publishing;
+
+    private async Task<object> PublishAsync(JsonObject a)
+    {
+        if (_publishing) throw new InvalidOperationException("Webby is already publishing.");
+        _publishing = true;
+        var host = a["host"]!.GetValue<string>();
+        var dir = Path.Combine(DataDir, "Publish", DateTime.Now.Ticks.ToString());
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var files = (await WriteSiteAsync(dir, a)).Distinct().Where(f => !Private.Contains(f)).ToList();
+            var p = new Publisher((step, part) => window.Tell(new JsonObject { ["event"] = "publish", ["step"] = step, ["part"] = part }));
+            return await p.PublishAsync(host, a["name"]!.GetValue<string>(), dir, files, SiteOf(host), a["replace"]?.GetValue<bool>() ?? false,
+                a["assetRoot"]?.GetValue<string>() is { Length: > 0 }, [.. (a["needs"] as JsonArray ?? []).Select(n => n!.GetValue<string>())], s => RememberSite(host, s));
+        }
+        finally
+        {
+            _publishing = false;
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    private const string LocalHost = "files.invalid";
+    private const int MaxFiles = 800;
+    private const long MaxTotal = 400_000_000;
+    private string? _importRoot;
+
+    private static string Decode(byte[] d, string? charset = null)
+    {
+        if (d.Length > 2 && d[0] == 0xEF && d[1] == 0xBB) return Encoding.UTF8.GetString(d, 3, d.Length - 3);
+        charset ??= Regex.Match(Encoding.Latin1.GetString(d, 0, Math.Min(d.Length, 2048)), @"charset\s*=\s*[""']?([\w-]+)", RegexOptions.IgnoreCase) is { Success: true } m ? m.Groups[1].Value : null;
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        try { return Encoding.GetEncoding(charset ?? "utf-8").GetString(d); } catch (ArgumentException) { return Encoding.UTF8.GetString(d); }
+    }
+
+    private async Task<object> ImportPageAsync(string url)
+    {
+        if (Local(url) is { } file) return new { html = Decode(await File.ReadAllBytesAsync(file)), url };
+        var (data, type, at) = await SafeWeb.GetAsync(url, 8_000_000);
+        if (type != "" && !type.Contains("html")) throw new InvalidOperationException("That address isn't a web page.");
+        return new { html = Decode(data), url = at.AbsoluteUri };
+    }
+
+    private string? Local(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Host != LocalHost) return null;
+        var root = _importRoot ?? throw new InvalidOperationException("Choose a folder to import first.");
+        var f = Inside(root, Uri.UnescapeDataString(u.AbsolutePath).TrimStart('/'));
+        if (!File.Exists(f)) throw new InvalidOperationException("File not found.");
+        if (new FileInfo(f).Length > 100_000_000) throw new InvalidOperationException("That file is too large.");
+        return f;
+    }
+
+    private object? ImportPick(bool folder)
+    {
+        if (folder)
+        {
+            var d = new OpenFolderDialog { Title = "Choose the folder with the site" };
+            return d.ShowDialog(window) == true ? OpenImport(d.FolderName) : null;
+        }
+        var f = new OpenFileDialog { Title = "Choose a page or a zipped site", Filter = "Web page or zip|*.html;*.htm;*.zip" };
+        return f.ShowDialog(window) == true ? OpenImport(f.FileName) : null;
+    }
+
+    private object OpenImport(string path)
+    {
+        string? only = null;
+        if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) _importRoot = Unzip(path);
+        else if (File.Exists(path)) { _importRoot = Path.GetDirectoryName(Path.GetFullPath(path))!; only = Path.GetFileName(path); }
+        else if (Directory.Exists(path)) _importRoot = Path.GetFullPath(path);
+        else throw new InvalidOperationException("That file isn't there any more.");
+        var look = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 6, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System };
+        var pages = Directory.EnumerateFiles(_importRoot, "*.htm*", look).Where(f => Path.GetExtension(f).ToLowerInvariant() is ".html" or ".htm" && !f.Contains("node_modules"))
+            .Select(f => Path.GetRelativePath(_importRoot, f).Replace('\\', '/')).Take(200).OrderBy(f => f.Count(c => c == '/')).ThenBy(f => !f.EndsWith("index.html")).ThenBy(f => f).ToList();
+        if (pages.Count == 0) throw new InvalidOperationException("There are no web pages in there.");
+        return new { only, name = Path.GetFileNameWithoutExtension(path), pages = pages.Select(p => new { path = p, url = $"https://{LocalHost}/{string.Join('/', p.Split('/').Select(Uri.EscapeDataString))}" }) };
+    }
+
+    private static string Unzip(string zip)
+    {
+        var home = Path.Combine(DataDir, "Import");
+        if (Directory.Exists(home)) try { Directory.Delete(home, true); } catch (IOException) { }
+        var dir = Directory.CreateDirectory(Path.Combine(home, DateTime.Now.Ticks.ToString())).FullName;
+        using var z = ZipFile.OpenRead(zip);
+        if (z.Entries.Count > 10_000) throw new InvalidOperationException("That zip has too many files in it.");
+        long total = 0;
+        var buf = new byte[81920];
+        foreach (var e in z.Entries.Where(e => e.Name != ""))
+        {
+            string to;
+            try { to = Inside(dir, e.FullName); } catch (Exception x) when (x is InvalidOperationException or ArgumentException) { throw new InvalidOperationException("That zip tries to write outside its own folder, so Webby won't open it."); }
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            using var i = e.Open();
+            using var o = File.Create(to);
+            // zip headers can lie about size
+            for (int n; (n = i.Read(buf)) > 0;) { if ((total += n) > MaxTotal) throw new InvalidOperationException("That zip is too large to import."); o.Write(buf, 0, n); }
+        }
+        return dir;
+    }
+
+    private async Task<object> ImportFilesAsync(List<string> urls)
+    {
+        var results = new JsonObject();
+        var gate = new object();
+        long total = 0;
+        await Parallel.ForEachAsync(urls.Distinct().Take(MaxFiles), new ParallelOptions { MaxDegreeOfParallelism = 8 }, async (url, stop) =>
+        {
+            JsonObject r;
+            try
+            {
+                byte[] data; var type = "";
+                if (Local(url) is { } file) data = await File.ReadAllBytesAsync(file, stop); else (data, type, _) = await SafeWeb.GetAsync(url, 60_000_000, stop);
+                if (Interlocked.Add(ref total, data.Length) > MaxTotal) throw new InvalidOperationException("The site is too large.");
+                var ext = SafeWeb.ExtensionOf(data);
+                if (ext == ".svg") data = SafeWeb.CleanSvg(data) ?? throw new InvalidOperationException("Broken drawing.");
+                if (ext is null)
+                {
+                    var name = Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.AbsolutePath : "";
+                    if (type != "text/css" && !name.EndsWith(".css", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Not a kind of file Webby brings in.");
+                    r = new JsonObject { ["text"] = Decode(data) };
+                }
+                else
+                {
+                    var kind = KindOf("x" + ext)!;
+                    var stem = Regex.Replace(Path.GetFileNameWithoutExtension(Uri.UnescapeDataString(new Uri(url).AbsolutePath)).ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+                    if (stem.Length > 60) stem = stem[..60].Trim('-');
+                    if (stem == "") stem = "file";
+                    var dir = Directory.CreateDirectory(Path.Combine(Project, "assets", kind)).FullName;
+                    string dest;
+                    lock (gate)
+                    {
+                        dest = Path.Combine(dir, stem + ext);
+                        for (var i = 2; File.Exists(dest); i++) dest = Path.Combine(dir, $"{stem}-{i}{ext}");
+                        File.WriteAllBytes(dest, data);
+                    }
+                    r = new JsonObject { ["path"] = Path.GetRelativePath(Project, dest).Replace('\\', '/') };
+                }
+            }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException or UriFormatException) { r = new JsonObject { ["error"] = e.Message }; }
+            lock (gate) results[url] = r;
+        });
+        return new JsonObject { ["files"] = results, ["assets"] = JsonSerializer.SerializeToNode(ListAssets(), Json) };
+    }
+
+    public void Dispose() => _server?.Dispose();
+
+    private sealed class NaturalOrder : IComparer<string>
+    {
+        public static readonly NaturalOrder Instance = new();
+        private static string Key(string s) => Regex.Replace(Path.GetFileName(s).ToLowerInvariant(), @"\d+", m => m.Value.PadLeft(12, '0'));
+        public int Compare(string? x, string? y) => string.CompareOrdinal(Key(x ?? ""), Key(y ?? ""));
+    }
+}

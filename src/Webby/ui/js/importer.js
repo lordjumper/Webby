@@ -1,0 +1,168 @@
+import { h, icon, slug } from './util.js';
+import * as M from './model.js';
+import * as st from './store.js';
+import { call } from './host.js';
+import { dialog, toast, text } from './controls.js';
+import { FONTS } from './generate.js';
+import { linkRepeats } from './components.js';
+import { parse, linksIn, clean, nameFrom, convert } from './import-web.js';
+import { figmaLink, framesIn, convertFrames } from './import-figma.js';
+import { rgb, contrast } from './look.js';
+const { state } = st;
+const MOST = 20;
+
+export async function importDialog({ enter }) {
+  let from = 'web', address = '', found = null, busy = '', close;
+  const body = h('div', { class: 'pub' }), info = await call('publish.info');
+  const run = async (label, fn) => { if (busy) return; busy = label; draw(); try { await fn(); } catch (e) { toast(e.message || String(e)); } finally { busy = ''; if (body.isConnected) draw(); } };
+  const offer = (list, name, go) => { found = { list, name, go }; };
+  const look = {
+    web: () => run('Opening the page', async () => {
+      let url = address.trim(); if (!url) throw new Error('Type a web address first.');
+      if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+      const got = await call('import.page', { url }), doc = parse(got.html), first = { url: got.url, name: 'Home', on: true, html: got.html }, rest = linksIn(doc, got.url).filter((l) => clean(l.url) !== clean(got.url)).slice(0, 60);
+      if (new URL(got.url).pathname.replace(/\/$/, '')) first.name = nameFrom(got.url);
+      offer([first, ...rest.map((l, i) => ({ ...l, on: i < 6 }))], doc.title.split(/[|–—·]/)[0].trim() || new URL(got.url).host, webGo);
+    }),
+    files: (folder) => run('Reading', async () => { const r = await call('import.pick', { folder }); if (r) offer(r.pages.map((p, i) => ({ url: p.url, name: nameFrom(p.url), note: p.path, on: r.only ? p.path === r.only : i < MOST })), r.name, webGo); }),
+    figma: () => run('Asking Figma', async () => {
+      const link = figmaLink(address); if (!link) throw new Error('Paste the address of a Figma file, such as https://www.figma.com/design/…');
+      const json = await call('figma.file', link.node ? link : { key: link.key }), frames = framesIn(json);
+      if (!frames.length) throw new Error('There are no frames in there to bring in.');
+      offer(frames.slice(0, 200).map((f, i) => ({ name: f.name, note: `${Math.round(f.w)} × ${Math.round(f.h)}${f.page ? `, ${f.page}` : ''}`, frame: f, on: i === 0 || (frames.length <= 6 && f.w > 700) })), json.name || 'Figma design', (picked, tell) => figmaGo(link.key, picked, tell, !!enter));
+    }),
+  };
+  const draw = () => {
+    if (busy) return body.replaceChildren(h('p', { class: 'dimtext', role: 'status' }, `${busy}…`));
+    if (found) {
+      return body.replaceChildren(h('p', {}, found.list.length > 1 ? 'Choose what to bring in.' : 'Found one page.'),
+        h('div', { class: 'imp-pages' }, found.list.map((p) => h('label', {}, h('input', { type: 'checkbox', checked: p.on, onchange: (e) => { p.on = e.target.checked; } }), h('span', {}, p.name), h('small', {}, p.note || p.url.replace(/^https?:\/\//, ''))))),
+        h('p', { class: 'hint' }, from === 'figma' ? 'Text, colours, layout and pictures come across. Prototype links and animations don’t.' : 'Layout, text, pictures and hover styles come across. Scripts are left out for safety, so sliders and menus need adding again.'),
+        h('button', { class: 'btn small', onclick: () => { found = null; draw(); } }, 'Choose something else'));
+    }
+    const field = (ph, go) => { const t = text({ value: address, ph, mono: true, live: true, set: (v) => { address = v; } }); t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); address = t.value; go(); } }); return t; };
+    body.replaceChildren(
+      h('div', { class: 'seg wide' }, [['web', 'Web address'], ['files', 'Folder or zip'], ['figma', 'Figma']].map(([k, l]) => h('button', { class: from === k ? 'on' : '', onclick: () => { from = k; draw(); } }, l))),
+      ...(from === 'web' ? [h('div', { class: 'imp-from' }, field('https://example.com', look.web), h('p', { class: 'hint' }, 'Only bring in a site you own or have permission to copy.'), h('button', { class: 'btn', onclick: look.web }, 'Open it'))]
+        : from === 'files' ? [h('div', { class: 'cols' }, h('button', { class: 'btn', onclick: () => look.files(true) }, icon('folder-open', 15), 'Choose a folder'), h('button', { class: 'btn', onclick: () => look.files(false) }, icon('file', 15), 'Page or zip'))]
+          : !info.figma.connected ? [h('p', {}, 'Webby reads designs through Figma’s own service, with a token you make there. Windows encrypts it on this PC.'), h('button', { class: 'btn primary', onclick: () => run('Connecting', async () => { Object.assign(info, await call('key.connect', { service: 'figma' })); }) }, icon('key-round', 15), 'Connect to Figma')]
+            : [h('div', { class: 'imp-from' }, field('https://www.figma.com/design/…', look.figma), h('p', { class: 'hint' }, 'Copy a link to one frame for the best result. Free Figma plans only allow a few requests each month.'), h('div', { class: 'cols' }, h('button', { class: 'btn', onclick: look.figma }, 'Open it'), h('button', { class: 'btn', onclick: async () => { Object.assign(info, await call('key.forget', { service: 'figma' })); draw(); } }, 'Disconnect')))]));
+  };
+  draw();
+  close = dialog(enter ? 'Bring in a site' : 'Bring in pages', body, [['Cancel', () => {}], ['Bring it in', async (shut) => {
+    if (busy) return false;
+    const picked = found?.list.filter((p) => p.on) || [];
+    if (!picked.length) { toast(found ? 'Tick at least one page.' : 'Open a site first.'); return false; }
+    if (picked.length > MOST) { toast(`Bring in up to ${MOST} pages at a time.`); return false; }
+    const { go, name } = found;
+    await run('Bringing it in', async () => {
+      if (enter) { const pr = M.newProject(name.slice(0, 60) || 'My site'); M.newPage(pr, 'Home'); enter(await call('project.create', { name: pr.name, json: JSON.stringify(pr) })); }
+      const say = await go(picked, (t) => { busy = t; draw(); }, !!enter);
+      shut(); toast(say);
+    });
+    return false;
+  }, 'primary']], { width: 540 });
+  return close;
+}
+
+function fetcher() {
+  const have = {};
+  return async (urls) => {
+    const need = [...new Set(urls)].filter((u) => u && !(u in have));
+    if (need.length) { const r = await call('import.files', { urls: need }); Object.assign(have, r.files); state.assets = r.assets; st.emit('assets'); }
+    return have;
+  };
+}
+function place(node, got) {
+  const local = (u) => got[u]?.path || '';
+  const css = (v) => v.replace(/url\("(https?:[^"]+)"\)/g, (_, u) => (local(u) ? `url("${local(u)}")` : 'none'));
+  for (const s of Object.values(node.styles)) for (const [k, v] of Object.entries(s)) if (v.includes('url("http')) { s[k] = css(v); if (s[k] === 'none') delete s[k]; }
+  if (node.css) node.css = css(node.css);
+  for (const k of ['src', 'poster']) if (/^https?:/.test(node.attrs[k] || '') && node.type !== 'iframe') node.attrs[k] = local(node.attrs[k]);
+}
+function addPages(list, fresh) {
+  const pr = state.project, made = [], first = pr.pages[0], used = new Set(pr.pages.filter((p) => !(fresh && p === first)).map((p) => p.slug));
+  st.commit(() => {
+    for (const x of list) {
+      const p = M.newPage(pr, x.name, x.sections); if (x.id) p.id = x.id;
+      let s = x.slug || slug(x.name) || 'page'; if (s === 'index') s = 'home'; const base = s; for (let i = 2; used.has(s); i++) s = `${base}-${i}`; used.add(s);
+      Object.assign(p, { slug: s, title: x.title || '', desc: x.desc || '', css: x.css || '' }); p.root.styles = x.body || p.root.styles; made.push(p);
+    }
+    if (fresh && made.length) { pr.pages = pr.pages.filter((p) => p !== first); state.pageId = made[0].id; }
+    linkRepeats(pr, made);
+  });
+  st.goPage(made[0].id);
+  return made;
+}
+
+const NEUTRAL = (c) => { const [r, g, b, a] = rgb(c); return a < 0.9 || Math.max(r, g, b) - Math.min(r, g, b) < 0.08; };
+function adoptTheme(pr, list) {
+  const body = list[0].body.desktop, t = pr.theme, val = (k) => t.colors.find((c) => c.key === k), all = [];
+  list.forEach((p) => p.sections.forEach((s) => M.walk(s, (n) => { for (const x of Object.values(n.styles)) all.push(x); })));
+  if (body['background-color'] && rgb(body['background-color'])[3] > 0.9) val('bg').value = hexOf(body['background-color']);
+  if (body.color && rgb(body.color)[3] > 0.9) val('ink').value = hexOf(body.color);
+  const count = new Map(); all.forEach((s) => ['background-color', 'color', 'border-color'].forEach((k) => { if (s[k] && !/var\(|currentcolor|inherit/i.test(s[k]) && !NEUTRAL(s[k])) { const c = hexOf(s[k]); count.set(c, (count.get(c) || 0) + (k === 'background-color' ? 2 : 1)); } }));
+  const best = [...count].sort((a, b) => b[1] - a[1])[0]; if (best) { val('accent').value = best[0]; val('on-accent').value = contrast('#ffffff', best[0]) >= 3 ? '#ffffff' : '#101214'; }
+  const [a, b] = [rgb(val('ink').value), rgb(val('bg').value)], mix = (k) => `#${[0, 1, 2].map((i) => Math.round((a[i] * k + b[i] * (1 - k)) * 255).toString(16).padStart(2, '0')).join('')}`;
+  val('muted').value = mix(0.65); val('line').value = mix(0.14); val('surface').value = mix(0.05);
+  const names = new Map([['accent', val('accent').value], ['ink', val('ink').value], ['bg', val('bg').value]].filter(([k]) => k !== 'accent' || best).map(([k, v]) => [v, `var(--${k})`]));
+  [...all, ...list.map((p) => p.body.desktop)].forEach((s) => ['background-color', 'color', 'border-color'].forEach((k) => { if (s[k] && !/var\(/.test(s[k])) { const [, , , a] = rgb(s[k]); const v = a > 0.99 && names.get(hexOf(s[k])); if (v) s[k] = v; } }));
+  const fam = /^"([^"]+)"/.exec(body['font-family'] || '')?.[1]; if (fam && FONTS[fam]) { t.fonts = { head: fam, body: fam }; }
+}
+const hexOf = (c) => `#${rgb(c).slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`;
+
+async function webGo(picked, tell, fresh) {
+  const get = fetcher(), pages = [], ids = new Map(), missing = [];
+  let n = 0;
+  const loaded = [];
+  for (const p of picked) { tell(`Opening ${++n} of ${picked.length}`); try { const got = p.html ? { html: p.html, url: p.url } : await call('import.page', { url: p.url }); const id = M.N('page', 'x').id; ids.set(clean(got.url), id); ids.set(clean(p.url), id); loaded.push({ ...p, id, html: got.html, url: got.url }); } catch { missing.push(p.name); } }
+  if (!loaded.length) throw new Error('None of those pages could be opened.');
+  const faces = [];
+  for (const p of loaded) {
+    tell(`Rebuilding ${p.name}`);
+    const doc = parse(p.html), desc = doc.querySelector('meta[name=description i]')?.getAttribute('content') || '';
+    const r = await convert({ url: p.url, doc, get, pageFor: (u) => ids.get(clean(u)) || '' });
+    if (r.words < 20 && r.count < 6) { missing.push(`${p.name} (built by scripts, so there is nothing to read)`); continue; }
+    faces.push(...r.faces.map((f) => ({ family: f.getPropertyValue('font-family').replace(/["']/g, ''), src: f.getPropertyValue('src'), weight: f.getPropertyValue('font-weight'), style: f.getPropertyValue('font-style'), range: f.getPropertyValue('unicode-range') })));
+    pages.push({ ...r, id: p.id, name: p.name, slug: slug(nameFrom(p.url)), title: r.title.slice(0, 120), desc: desc.slice(0, 300) });
+  }
+  if (!pages.length) throw new Error('Those pages build themselves with scripts, which Webby doesn’t run. There was nothing to bring in.');
+  tell('Bringing in pictures and fonts');
+  const files = new Set(pages.flatMap((p) => [...p.files])), names = new Set(); pages.forEach((p) => [p.body, ...collect(p.sections)].forEach((s) => Object.values(s).forEach((m) => (m['font-family'] || '').split(',').forEach((f) => names.add(f.replace(/["']/g, '').trim())))));
+  const pick = new Map();
+  for (const f of faces) {
+    if (!/^[\w .-]+$/.test(f.family) || !names.has(f.family) || FONTS[f.family] || (f.range && !/U\+0{0,4}(-|,|$)|U\+0\?/i.test(f.range))) continue;
+    const src = [...f.src.matchAll(/url\("(https?:[^"]+)"\)(?:\s*format\("?([\w-]+)"?\))?/g)].map((m) => ({ u: m[1], k: /woff2/.test(m[2] || m[1]) ? 0 : /woff/.test(m[2] || m[1]) ? 1 : /truetype|opentype|\.[ot]tf/.test(m[2] || m[1]) ? 2 : 9 })).filter((x) => x.k < 9).sort((a, b) => a.k - b.k)[0];
+    if (src) pick.set(`${f.family}|${f.weight}|${f.style}`, { ...f, u: src.u });
+  }
+  const got = await get([...files, ...[...pick.values()].slice(0, 24).map((f) => f.u)]);
+  pages.forEach((p) => { p.sections.forEach((s) => M.walk(s, (x) => place(x, got))); place({ styles: p.body, attrs: {} }, got); p.css = p.css.replace(/url\("https?:[^"]*"\)/g, 'none'); });
+  const pr = state.project; if (fresh) adoptTheme(pr, pages);
+  addPages(pages, fresh);
+  st.commit(() => { for (const f of [...pick.values()].slice(0, 24)) if (got[f.u]?.path) pr.fonts.push({ family: f.family, file: got[f.u].path, ...(/^(\d{1,4}|normal|bold)( \d{1,4})?$/.test(f.weight) ? { weight: f.weight } : {}), ...(/italic|oblique/.test(f.style) ? { style: 'italic' } : {}) }); });
+  const lost = [...files].filter((u) => !got[u]?.path).length;
+  return [`${pages.length} page${pages.length > 1 ? 's' : ''} brought in.`, missing.length ? `Left out: ${missing.join(', ')}.` : '', lost ? `${lost} file${lost > 1 ? 's' : ''} couldn’t be fetched.` : ''].filter(Boolean).join(' ');
+}
+const collect = (sections) => { const out = []; sections.forEach((s) => M.walk(s, (n) => { out.push(n.styles); })); return out; };
+
+async function figmaGo(key, picked, tell, fresh) {
+  const get = fetcher(), r = convertFrames(picked.map((p) => p.frame)), pr = state.project;
+  let lost = 0;
+  if (r.draw.size) {
+    tell('Bringing in drawings');
+    const ids = [...r.draw.keys()], urls = {};
+    for (let i = 0; i < ids.length; i += 150) Object.assign(urls, (await call('figma.draw', { key, ids: ids.slice(i, i + 150) }))?.images || {});
+    const got = await get(Object.values(urls).filter(Boolean));
+    for (const [id, nodes] of r.draw) { const path = got[urls[id]]?.path; if (path) nodes.forEach((n) => { n.attrs.src = path; }); else lost++; }
+  }
+  if (r.fills.size) {
+    tell('Bringing in pictures');
+    const map = (await call('figma.fills', { key }))?.meta?.images || {}, got = await get([...r.fills.keys()].map((k) => map[k]).filter(Boolean));
+    for (const [ref, nodes] of r.fills) { const path = got[map[ref]]?.path; if (path) nodes.forEach((n) => { const s = n.styles.desktop; s['background-image'] = [s['background-image'], `url("${path}")`].filter(Boolean).join(', '); }); else lost++; }
+  }
+  const list = r.pages.map((p) => ({ ...p, body: { desktop: p.bg ? { 'background-color': p.bg } : {} } }));
+  if (fresh) adoptTheme(pr, list);
+  addPages(list, fresh);
+  const away = [...r.fonts].filter((f) => !FONTS[f] && !(pr.fonts || []).some((x) => x.family === f));
+  return [`${list.length} page${list.length > 1 ? 's' : ''} brought in from Figma.`, away.length ? `Add ${away.slice(0, 3).join(', ')} in Files to see the right font.` : '', lost ? `${lost} picture${lost > 1 ? 's' : ''} couldn’t be fetched.` : ''].filter(Boolean).join(' ');
+}

@@ -1,0 +1,22 @@
+// node tools/measure.mjs
+import { launch, clean, sleep } from './test/driver.mjs';
+import { execFile } from 'node:child_process';
+import { statSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const T = join(tmpdir(), 'webby-measure'); clean(T); process.env.WEBBY_PROJECTS_DIR = join(T, 'p');
+const t0 = Date.now(), a = await launch(T, { port: 9372, exe: process.argv[3] });
+const boot = Date.now() - t0 - 1200;
+const sample = (label) => new Promise((r) => execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', process.argv[2], '-Root', a.app.pid, '-Sec', '4'], async (e, o, er) => { const fps = await a.ev(`const c=cv.canvas.win||window;return await new Promise(r=>{let n=0;const t=performance.now(),f=()=>{n++;performance.now()-t<1000?c.requestAnimationFrame(f):r(n)};c.requestAnimationFrame(f)})`); console.log(label.padEnd(34), (o || er).trim(), 'fps', fps); r(); }));
+const size = (d) => { let n = 0; for (const f of readdirSync(d, { withFileTypes: true, recursive: true })) if (f.isFile()) n += statSync(join(f.parentPath, f.name)).size; return Math.round(n / 1024); };
+const make = (name, keys) => a.ev(`const E=await import('./js/elements.js');const ts=${JSON.stringify(keys)}.map(k=>E.TEMPLATES.find(t=>t.key===k));const p=M.newProject('${name}',ts[0].theme||undefined);ts.forEach((t,i)=>{const g=M.newPage(p,t.name+(i||''),t.sections());g.slug='pg'+i});const r=await host.call('project.create',{name:p.name,json:JSON.stringify(p,null,1)});document.querySelector('#start').hidden=true;document.querySelector('#app').classList.remove('away');st.load(r);cv.layout();let n=0;p.pages.forEach(g=>M.walk(g.root,()=>{n++}));const o=await host.call('export.run',{...(await import('./js/exporter.js')).buildSite(),dir:${JSON.stringify(join(T, 'out'))},name:'${name}',zip:false});return {path:r.path,out:o.path,elements:n,pages:p.pages.length}`);
+const report = async (r) => console.log(`   ${r.pages} pages, ${r.elements} elements: project ${size(r.path)} KB, exported site ${size(r.out)} KB`);
+console.log('window ready in', boot, 'ms');
+await sleep(1500); await sample('start screen');
+await report(await make('Blank', ['blank'])); await sleep(1500); await sample('blank page');
+await report(await make('Personal', ['personal'])); await sleep(2000); await sample('one normal site');
+const all = ['fruit', 'nowhere', 'launch', 'studio', 'app', 'event', 'restaurant', 'personal'];
+await report(await make('Heavy', [...all, ...all, ...all])); await sleep(3000); await sample('24 pages, effects-heavy page open');
+await a.ev(`cv.canvas.win.scrollTo(0,cv.canvas.doc.body.scrollHeight*.35);return 1`); await sleep(1500); await sample('same, scrolled to 3D shelf');
+await a.ev(`st.emit('allpages');return 1`); await sleep(3500); await sample('same, all 24 pages overview');
+console.log('errors', a.errors.length, a.errors.slice(0, 2)); await a.close(); clean(T); process.exit(0);

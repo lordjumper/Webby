@@ -1,0 +1,7 @@
+<Window x:Class="Webby.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Webby" Icon="app.ico" Width="1440" Height="900" MinWidth="1040" MinHeight="640"
+        WindowStartupLocation="CenterScreen">
+    <wv:WebView2 x:Name="Web" />
+</Window>

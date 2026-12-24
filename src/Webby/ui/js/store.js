@@ -1,0 +1,255 @@
+import { clone, debounce, uid, expand, fnGet, fnSet } from './util.js';
+import { find, parentOf, walk, adopt, copyNode, isContainer, isFree, contains, N } from './model.js';
+import { call } from './host.js';
+import { sync } from './components.js';
+
+export const state = {
+  project: null, path: '', assets: [], pageId: '', sel: [], bp: 'desktop', st: '',
+  timeline: { open: false, animId: null, time: 0, playing: false, rec: false, keys: [] },
+  look: '', lang: '',
+  clipboard: null, keyClip: null, styleClip: null,
+};
+const subs = {};
+export const on = (ev, fn) => { (subs[ev] ||= []).push(fn); };
+export const emit = (ev, d) => (subs[ev] || []).forEach((f) => f(d));
+
+export const page = () => state.project.pages.find((p) => p.id === state.pageId) || state.project.pages[0];
+export const root = () => page().root;
+export const byId = (id) => find(root(), id);
+export const selected = () => { const l = state.sel.map(byId).filter(Boolean); return l.length ? l : [root()]; };
+export const primary = () => selected().at(-1);
+
+export function select(ids, { add } = {}) {
+  ids = [].concat(ids || []).filter((i) => i && i !== root().id);
+  const nextSel = add ? (state.sel.includes(ids[0]) ? state.sel.filter((i) => i !== ids[0]) : [...state.sel, ...ids]) : ids;
+  if (nextSel.join() === state.sel.join()) return;
+  state.sel = nextSel;
+  state.st = '';
+  const n = primary();
+  if (!(n.anims || []).some((a) => a.id === state.timeline.animId)) { state.timeline.animId = n.anims?.[0]?.id || null; state.timeline.keys = []; }
+  emit('sel');
+}
+
+let undo = [], redo = [], lastKey = '', lastAt = 0;
+const snap = () => ({ json: JSON.stringify(state.project), pageId: state.pageId, sel: [...state.sel] });
+// changes with the same key within 1s become one undo step
+export function commit(fn, key = '') {
+  const now = Date.now();
+  if (!key || key !== lastKey || now - lastAt > 1000) { undo.push(snap()); if (undo.length > 150) undo.shift(); }
+  lastKey = key; lastAt = now; redo = [];
+  const r = fn();
+  sync(state.project, state.pageId);
+  changed();
+  return r;
+}
+export const endMerge = () => { lastKey = ''; };
+function changed() { emit('doc'); save(); }
+function travel(from, to) {
+  const s = from.pop();
+  if (!s) return;
+  to.push(snap());
+  state.project = JSON.parse(s.json); state.pageId = s.pageId;
+  state.sel = s.sel.filter((i) => byId(i)); lastKey = '';
+  emit('page'); emit('sel'); changed();
+}
+export const doUndo = () => travel(undo, redo);
+export const doRedo = () => travel(redo, undo);
+export const canUndo = () => undo.length > 0;
+export const canRedo = () => redo.length > 0;
+
+export let saveState = 'saved';
+const setSave = (s) => { saveState = s; emit('save'); };
+let writing = Promise.resolve();
+export function saveNow() {
+  save_.cancel();
+  if (!state.project || !state.path) return Promise.resolve();
+  const json = JSON.stringify(state.project, null, 1);
+  setSave('saving');
+  writing = writing.catch(() => {}).then(() => call('project.save', { json })).then(() => setSave(save_.pending() ? 'dirty' : 'saved'), (e) => { setSave('error'); emit('toast', `Couldn't save: ${e.message}`); throw e; });
+  return writing;
+}
+const save_ = debounce(() => saveNow().catch(() => {}), 700);
+const save = () => { setSave('dirty'); save_(); };
+
+export function load(res) {
+  undo = []; redo = []; lastKey = '';
+  Object.assign(state, { project: res.project, path: res.path, assets: res.assets, pageId: res.project.pages[0].id, sel: [], bp: 'desktop', st: '', look: '', lang: '' });
+  Object.assign(state.timeline, { open: false, animId: null, time: 0, playing: false, rec: false, keys: [] });
+  saveState = 'saved';
+  emit('open'); emit('page'); emit('doc'); emit('sel'); emit('save');
+}
+
+export const styleKey = () => state.bp + (state.st ? `:${state.st}` : '');
+export const ownStyle = (n, prop) => n.styles[styleKey()]?.[prop] ?? '';
+export function cascaded(n, prop) {
+  const chain = { desktop: ['desktop'], tablet: ['tablet', 'desktop'], mobile: ['mobile', 'tablet', 'desktop'] }[state.bp];
+  if (state.st) for (const b of chain) { const v = n.styles[`${b}:${state.st}`]?.[prop]; if (v) return v; }
+  for (const b of chain) { const v = n.styles[b]?.[prop]; if (v) return v; }
+  return '';
+}
+function put(n, prop, value) {
+  const k = styleKey();
+  for (const [p, v] of Object.entries(value === '' || value == null ? { [prop]: '' } : expand(prop, String(value)))) {
+    if (v === '') { if (n.styles[k]) delete n.styles[k][p]; } else (n.styles[k] ||= {})[p] = v;
+  }
+  if (n.styles[k] && !Object.keys(n.styles[k]).length && k !== 'desktop') delete n.styles[k];
+}
+export const activeAnim = (n = primary()) => (n.anims || []).find((a) => a.id === state.timeline.animId) || null;
+export const NOT_ANIMATED = /^(display|position|flex-|grid-|justify-|align-|overflow|font-family|text-align|z-index|object-|cursor|background-image|mix-blend|white-space|text-transform|gap)/;
+
+export function setStyles(map, key) {
+  const n0 = primary(), t = state.timeline;
+  commit(() => {
+    if (t.open && t.rec && activeAnim(n0)) {
+      for (const [p, v] of Object.entries(map)) if (v !== '' && !NOT_ANIMATED.test(p)) setKey(activeAnim(n0), p, t.time, v); else selected().forEach((n) => put(n, p, v));
+    } else selected().forEach((n) => Object.entries(map).forEach(([p, v]) => put(n, p, v)));
+  }, key || `style:${Object.keys(map)[0]}:${state.sel}`);
+}
+export const setStyle = (p, v) => setStyles({ [p]: v });
+export const styleFn = (prop, name, arg) => setStyle(prop, fnSet(cascaded(primary(), prop), name, arg));
+export const readFn = (prop, name) => fnGet(cascaded(primary(), prop), name);
+
+export const edit = (fn, key) => commit(() => selected().forEach(fn), key ? `${key}:${state.sel}` : '');
+export const setFx = (name, value, key) => edit((n) => { if (value) n.fx[name] = value; else delete n.fx[name]; }, key && `fx:${name}:${key}`);
+
+export function setKey(anim, prop, t, v, e) {
+  const list = (anim.tracks[prop] ||= []);
+  t = Math.round(Math.min(Math.max(0, t), anim.duration));
+  const k = list.find((x) => Math.abs(x.t - t) < 2);
+  if (k) { k.v = v; if (e) k.e = e; } else { list.push({ t, v, ...(e ? { e } : {}) }); list.sort((a, b) => a.t - b.t); }
+}
+export function addAnim(preset = {}) {
+  const n = primary();
+  const a = { id: uid(), name: `Animation ${(n.anims?.length || 0) + 1}`, trigger: n === root() ? 'load' : 'view', duration: 1000, delay: 0, loop: 1, direction: 'normal', ease: 'expo', tracks: {}, ...clone(preset) };
+  a.id = uid();
+  commit(() => { (n.anims ||= []).push(a); });
+  Object.assign(state.timeline, { open: true, animId: a.id, time: 0, keys: [] });
+  emit('timeline'); emit('sel');
+  return a;
+}
+
+export function insert(node, parent, index, { selectIt = true } = {}) {
+  return commit(() => {
+    adopt(state.project, node);
+    parent.children.splice(index ?? parent.children.length, 0, node);
+    if (selectIt) { state.sel = [node.id]; state.st = ''; queueMicrotask(() => emit('sel')); }
+    return node;
+  });
+}
+export function insertSmart(node) {
+  const r = root(), sec = node.type === 'section';
+  let ref = state.sel.length ? primary() : null;
+  if (sec) {
+    let top = ref; while (top && parentOf(r, top.id) !== r) top = parentOf(r, top.id);
+    let i = top ? r.children.indexOf(top) + 1 : r.children.length;
+    if (!top && r.children.at(-1)?.tag === 'footer') i--;
+    return insert(node, r, i);
+  }
+  if (!ref) {
+    const last = r.children.filter((c) => c.tag !== 'footer').at(-1);
+    if (last && isContainer(last)) ref = last;
+    else { const s = N('section', 'Section', 'display:flex;flex-direction:column;gap:32px;padding:120px 6vw'); insert(s, r); ref = s; }
+  }
+  if (isContainer(ref)) { if (isFree(ref)) floatIn(node, 40, 40); return insert(node, ref); }
+  const p = parentOf(r, ref.id);
+  if (isFree(p)) floatIn(node, 40, 40);
+  return insert(node, p, p.children.indexOf(ref) + 1);
+}
+export function floatIn(node, x, y) {
+  const d = node.styles.desktop;
+  Object.assign(d, { position: 'absolute', left: `${Math.round(x)}px`, top: `${Math.round(y)}px` });
+  if (d.width === '100%') d.width = '420px';
+}
+export const unfloat = (node) => { ['position', 'left', 'top', 'right', 'bottom'].forEach((k) => delete node.styles.desktop[k]); };
+
+export function topPicks() {
+  const out = [];
+  walk(root(), (n) => { if (state.sel.includes(n.id)) { out.push(n); return false; } });
+  return out;
+}
+export function moveNodes(ids, parentId, index) {
+  const r = root(), target = find(r, parentId);
+  if (!target || !isContainer(target) || ids.some((i) => contains(find(r, i), parentId))) return;
+  commit(() => {
+    const anchor = target.children[index] && !ids.includes(target.children[index].id) ? target.children[index] : target.children.slice(index).find((c) => !ids.includes(c.id));
+    const nodes = ids.map((i) => { const p = parentOf(r, i); return p.children.splice(p.children.findIndex((c) => c.id === i), 1)[0]; });
+    target.children.splice(anchor ? target.children.indexOf(anchor) : target.children.length, 0, ...nodes);
+  });
+}
+export function remove() {
+  const picks = topPicks().filter((n) => !n.locked);
+  if (!picks.length) return;
+  commit(() => { picks.forEach((n) => { const p = parentOf(root(), n.id); p.children.splice(p.children.indexOf(n), 1); }); state.sel = []; });
+  emit('sel');
+}
+export function selectAll() {
+  const p = state.sel.length ? parentOf(root(), state.sel[0]) || root() : root();
+  state.sel = p.children.filter((c) => !c.hidden && !c.locked).map((c) => c.id); state.st = ''; emit('sel');
+}
+export function duplicate() {
+  const picks = topPicks();
+  if (!picks.length) return;
+  commit(() => {
+    state.sel = picks.map((n) => {
+      const p = parentOf(root(), n.id), c = copyNode(n);
+      adopt(state.project, c);
+      if (isFree(p)) for (const k of ['left', 'top']) { const v = parseFloat(c.styles.desktop[k]); if (/px$/.test(c.styles.desktop[k] || '')) c.styles.desktop[k] = `${v + 20}px`; }
+      p.children.splice(p.children.indexOf(n) + 1, 0, c);
+      return c.id;
+    });
+  });
+  emit('sel');
+}
+export function copy() { const p = topPicks(); if (p.length) { state.clipboard = clone(p); state.keyClip = null; } }
+export function paste() {
+  if (!state.clipboard) return;
+  const nodes = clone(state.clipboard);
+  commit(() => {
+    const ref = state.sel.length ? primary() : null, r = root();
+    let parent = r, index = r.children.length;
+    if (ref) { const p = parentOf(r, ref.id); if (p) { parent = p; index = p.children.indexOf(ref) + 1; } }
+    if (ref && isContainer(ref) && !ref.children.length) { parent = ref; index = 0; }
+    if (nodes[0].type === 'section') { while (parent !== r) { const p = parentOf(r, parent.id); index = p.children.indexOf(parent) + 1; parent = p; } }
+    nodes.forEach((n, i) => { adopt(state.project, n); parent.children.splice(index + i, 0, n); });
+    state.sel = nodes.map((n) => n.id);
+  });
+  emit('sel');
+}
+export const copyStyle = () => { const n = primary(); state.styleClip = clone({ styles: n.styles, css: n.css }); };
+export const pasteStyle = () => { if (state.styleClip) edit((n) => { n.styles = clone(state.styleClip.styles); n.css = state.styleClip.css; }); };
+export function group() {
+  const picks = topPicks();
+  if (!picks.length) return;
+  commit(() => {
+    const p = parentOf(root(), picks[0].id), i = p.children.indexOf(picks[0]);
+    const g = N('box', 'Group', isFree(p) ? 'position:absolute;inset:0' : 'display:flex;flex-direction:column;gap:16px');
+    if (isFree(p)) g.free = true;
+    adopt(state.project, g);
+    picks.forEach((n) => { const q = parentOf(root(), n.id); q.children.splice(q.children.indexOf(n), 1); });
+    g.children = picks; p.children.splice(Math.min(i, p.children.length), 0, g); state.sel = [g.id];
+  });
+  emit('sel');
+}
+export function ungroup() {
+  const n = primary();
+  if (n === root() || !n.children?.length) return;
+  commit(() => { const p = parentOf(root(), n.id); p.children.splice(p.children.indexOf(n), 1, ...n.children); state.sel = n.children.map((c) => c.id); });
+  emit('sel');
+}
+export function arrange(where) {
+  const n = primary(), p = parentOf(root(), n.id);
+  if (!p) return;
+  commit(() => {
+    const i = p.children.indexOf(n); p.children.splice(i, 1);
+    p.children.splice({ front: p.children.length, back: 0, up: Math.min(i + 1, p.children.length), down: Math.max(0, i - 1) }[where], 0, n);
+  });
+}
+export function goPage(id) { state.pageId = id; state.sel = []; state.st = ''; Object.assign(state.timeline, { animId: null, time: 0, playing: false }); emit('page'); emit('doc'); emit('sel'); }
+export function setLook(look) { state.look = look; emit('doc'); }
+export function setLang(lang) { state.lang = lang; emit('doc'); emit('sel'); }
+export function replace(project) {
+  commit(() => { state.project = project; if (!project.pages.some((p) => p.id === state.pageId)) state.pageId = project.pages[0].id; state.sel = []; state.lang = ''; state.look = ''; });
+  emit('page'); emit('doc'); emit('sel');
+}
+export function setBp(bp) { state.bp = bp; emit('view'); emit('sel'); }
+export function setSt(st) { state.st = st; emit('view'); emit('sel'); }
