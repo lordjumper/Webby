@@ -707,6 +707,23 @@
   const root = document.documentElement;
   const recolour = new Set();
   function lookChanged() { recolour.forEach((again) => again()); dispatchEvent(new CustomEvent('webby:look')); }
+  // a copied page asks for its links here, and only known places open
+  features.live = (el) => {
+    const o = opts(el, 'live'), key = (u) => (u.host + u.pathname).replace(/\/index\.html?$/i, '/').replace(/\/$/, '').toLowerCase();
+    let loads = 0;
+    const load = () => { if (++loads > 1) { el.removeAttribute('srcdoc'); el.src = 'about:blank'; loads = -1e9; } };
+    const hear = (e) => {
+      if (e.source !== el.contentWindow || e.origin !== (EDITOR ? location.origin : 'null') || !e.data?.webbyLive) return;
+      if (e.data.ready) el.style.backgroundImage = 'none';
+      if (EDITOR || typeof e.data.go !== 'string') return;
+      let u; try { u = new URL(e.data.go); } catch { return; }
+      if (!/^https?:$/.test(u.protocol) || !navigator.userActivation?.isActive) return;
+      const page = Object.hasOwn(o.pages, key(u)) && o.pages[key(u)];
+      if (page) location.href = page; else if (o.out.includes(u.host)) open(u.href, '_blank', 'noopener,noreferrer');
+    };
+    el.addEventListener('load', load); addEventListener('message', hear);
+    return () => { el.removeEventListener('load', load); removeEventListener('message', hear); };
+  };
   features['look-toggle'] = (el) => {
     const o = opts(el, 'look-toggle'), other = o.base === 'dark' ? 'light' : 'dark', system = matchMedia(`(prefers-color-scheme: ${other})`);
     const now = () => root.dataset.look || (o.auto !== false && system.matches ? other : o.base || 'light');

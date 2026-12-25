@@ -56,9 +56,10 @@ Needs 64-bit Windows 10 (1809 or later) or Windows 11. The setup file isn't sign
 ## Good to know
 
 - Projects are saved in `Documents\Webby Projects`. Components you save stay on your PC.
-- Imported sites keep their layout, text, pictures, video and most fonts. Menus, tabs, sliders and common scroll effects are rebuilt.
-- Sites that change scenes in place as you scroll come in as one section per scene, with their 3D as still pictures. These take about a minute.
-- A site's own scripts aren't copied. Only import sites you own or have permission to copy.
+- There are two ways to bring in a site. **Copy it exactly** keeps its animations and 3D, and lets you change words and pictures. **Take it apart** turns it into elements you can move and restyle, but complex animation and 3D become still pictures.
+- An exact copy runs in a sealed frame. It can't see the rest of your site or reach the internet, so its forms and live data don't work. It needs a web host; it won't run by double-clicking the file.
+- Links between copied pages work. Links to pages you didn't copy do nothing, unless you turn on **Open the original site** in the page settings.
+- Only import sites you own or have permission to copy.
 
 ## Build it yourself
 

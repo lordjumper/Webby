@@ -36,9 +36,10 @@ export function pack(node, project, page, assets = state.assets) {
     M.walk(n, (x) => { if (x.classes) x.classes = x.classes.map((c) => mark + c); });
   }
   const text = JSON.stringify(n) + css, fonts = project.fonts.filter((f) => text.includes(f.family));
+  const lives = new Set(); M.walk(n, (x) => { if (x.live) lives.add(`live/${x.live.dir}`); });
   const files = new Set([...text.matchAll(/assets\/[^"'()\\]+/g)].map((m) => m[0]).concat(fonts.map((f) => f.file)).filter((f) => assets.some((a) => a.path === f)));
   [...files].forEach((f) => { const dir = /^assets\/models\/.+\//.exec(f)?.[0]; if (dir) assets.forEach((a) => a.path.startsWith(dir) && files.add(a.path)); });
-  return { item: { node: n, css, fonts }, files: [...files] };
+  return { item: { node: n, css, fonts }, files: [...files, ...lives] };
 }
 
 export function saveToLibrary() {
@@ -54,6 +55,7 @@ export function unpack(item, node, { map, assets }) {
   const swap = (t) => Object.entries(map).reduce((s, [a, b]) => s.replaceAll(a, b), t);
   state.assets = assets; st.emit('assets');
   Object.assign(node, JSON.parse(swap(JSON.stringify(node))));
+  M.walk(node, (x) => { const to = x.live && map[`live/${x.live.dir}`]; if (to) x.live = { ...x.live, dir: to.slice(5) }; });
   const pr = state.project, css = swap(item.css || ''), fonts = JSON.parse(swap(JSON.stringify(item.fonts || []))).filter((f) => !pr.fonts.some((x) => x.family === f.family && x.weight === f.weight && x.style === f.style));
   if (fonts.length || (css && !pr.css.includes(css))) st.commit(() => { pr.fonts.push(...fonts); if (css && !pr.css.includes(css)) pr.css = `${pr.css}\n${css}`.trim(); });
 }

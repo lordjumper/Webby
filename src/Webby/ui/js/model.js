@@ -13,6 +13,7 @@ export const TYPES = {
   svg: { label: 'SVG', icon: 'pen-tool', tag: 'div', leaf: true },
   embed: { label: 'Code', icon: 'code', tag: 'div', leaf: true },
   iframe: { label: 'Embed', icon: 'app-window', tag: 'iframe', leaf: true, raw: false },
+  live: { label: 'Live page', icon: 'app-window', tag: 'iframe', leaf: true, raw: false },
   frames: { label: 'Frame animation', icon: 'film', tag: 'div', leaf: true },
   model: { label: '3D', icon: 'box', tag: 'div', leaf: true, raw: false },
   lottie: { label: 'Lottie', icon: 'sparkles', tag: 'div', leaf: true, raw: false },

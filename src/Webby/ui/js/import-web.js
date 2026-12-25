@@ -1,6 +1,7 @@
 import { S, esc, slug } from './util.js';
 import * as M from './model.js';
 import { FONTS } from './generate.js';
+import { clean } from './output.js';
 
 const WIDTHS = { desktop: 1440, tablet: 820, mobile: 390 };
 const DROP = 'script, noscript, template, object, embed, applet, base, link, meta, style, title, frame, frameset, portal, dialog:not([open])';
@@ -23,7 +24,7 @@ export function linksIn(doc, url) {
   }
   return [...out.values()];
 }
-export const clean = (u) => { try { const x = new URL(u); return (x.host + x.pathname).replace(/\/index\.html?$/i, '/').replace(/\/$/, '').toLowerCase(); } catch { return u; } };
+export { clean };
 export const nameFrom = (u) => { const s = decodeURIComponent(new URL(u).pathname).replace(/\/$/, '').split('/').pop().replace(/\.\w+$/, '').replace(/[-_]+/g, ' ').trim(); return !s || s === 'index' ? 'Home' : s[0].toUpperCase() + s.slice(1); };
 
 const cssUrls = (css, base) => css.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)/g, (_, a, b, c) => { const v = (a ?? b ?? c ?? '').trim(); if (v.startsWith('#')) return `url("${v}")`; if (/^data:image\/(png|jpe?g|gif|webp|svg\+xml)[;,]/i.test(v) && v.length < 60000) return `url("${v.replace(/"/g, '%22')}")`; return `url("${absolute(v, base)}")`; });

@@ -25,6 +25,8 @@ public sealed class SafeBrowser : IDisposable
     private readonly string _home = Path.Combine(Bridge.DataDir, "ImportBrowser");
     private readonly Dictionary<string, (byte[] Data, string Type)> _files = [];
     private readonly Dictionary<string, string> _moved = [];
+    private readonly Dictionary<string, (byte[] Data, string Type)> _rest = []; // scripts and data, only kept for running copies
+    private readonly HashSet<string> _parts = [];
     private long _cached;
     private int _shots;
     private int _world;
@@ -120,9 +122,11 @@ public sealed class SafeBrowser : IDisposable
             if (url == _main) _status = code;
             var h = e.Response.Headers;
             if (code is 301 or 302 or 303 or 307 or 308 && h.Contains("Location")) { if (Uri.TryCreate(new Uri(url), h.GetHeader("Location"), out var to)) lock (_files) _moved[url] = to.AbsoluteUri; if (url == _main && _moved.TryGetValue(url, out var m)) _main = m; return; }
-            if (code != 200 || _files.ContainsKey(url)) return;
+            if (e.Request.Method != "GET") return;
+            if (code == 206) { lock (_files) _parts.Add(url); return; }
+            if (code != 200 || _files.ContainsKey(url) || _rest.ContainsKey(url)) return;
             var type = (h.Contains("Content-Type") ? h.GetHeader("Content-Type") : "").Split(';')[0].Trim().ToLowerInvariant();
-            if (!(type.StartsWith("image/") || type.StartsWith("font/") || type.Contains("font") || type == "text/css" || type.StartsWith("video/") || type is "application/octet-stream" or "binary/octet-stream")) return;
+            var plain = (type.StartsWith("image/") || type.StartsWith("font/") || type.Contains("font") || type == "text/css" || type.StartsWith("video/") || type is "application/octet-stream" or "binary/octet-stream");
             if (h.Contains("Content-Length") && long.TryParse(h.GetHeader("Content-Length"), out var size) && size > 40_000_000) return;
             using var body = await e.Response.GetContentAsync();
             if (body is null || _gone) return;
@@ -130,10 +134,34 @@ public sealed class SafeBrowser : IDisposable
             await body.CopyToAsync(m2);
             if (m2.Length == 0 || m2.Length > 60_000_000 || _cached + m2.Length > CacheLimit) return;
             _cached += m2.Length;
-            lock (_files) _files[url] = (m2.ToArray(), type);
+            lock (_files) (plain ? _files : _rest)[url] = (m2.ToArray(), type);
         }
         catch (Exception x) when (x is System.Runtime.InteropServices.COMException or IOException or InvalidOperationException or UriFormatException or ArgumentException) { }
     }
+
+    public List<(string Url, byte[] Data, string Type)> Everything()
+    {
+        lock (_files) return [.. _files.Concat(_rest).Where(f => !f.Key.StartsWith($"https://{ShotHost}/")).Select(f => (f.Key, f.Value.Data, f.Value.Type))];
+    }
+
+    // carries on from a browser that a bad page brought down
+    public void Take(SafeBrowser old)
+    {
+        lock (_files) lock (old._files)
+        {
+            foreach (var (k, v) in old._files) _files.TryAdd(k, v);
+            foreach (var (k, v) in old._rest) _rest.TryAdd(k, v);
+            foreach (var (k, v) in old._moved) _moved.TryAdd(k, v);
+            _parts.UnionWith(old._parts);
+            _shots = old._shots;
+        }
+    }
+
+    public List<string> Parts() { lock (_files) return [.. _parts.Where(u => !_files.ContainsKey(u) && !_rest.ContainsKey(u))]; }
+
+    public void Add(string url, byte[] data, string type) { lock (_files) { _rest[url] = (data, type); _parts.Remove(url); } }
+
+    public (byte[] Data, string Type)? Any(string url) { if (File(url) is { } f) return f; lock (_files) return _rest.TryGetValue(url, out var r) ? r : null; }
 
     public (byte[] Data, string Type)? File(string url)
     {
@@ -226,6 +254,7 @@ public sealed class SafeBrowser : IDisposable
         }
         if (!show && (_status == 404 || _status >= 500)) throw new InvalidOperationException($"{new Uri(url).Host} answered with error {_status}.");
         await RunAsync("webbyCapture.settle()", 40);
+        var still = (await AskAsync("Page.captureScreenshot", new { format = "webp", quality = 82 }))?["data"]?.GetValue<string>();
         var shots = await RunAsync("webbyCapture.prepare()", 60) as JsonArray ?? [];
         var names = new JsonObject();
         var scenes = (await RunAsync("webbyCapture.plan()", 70))?.GetValue<int>() ?? 0;
@@ -256,6 +285,8 @@ public sealed class SafeBrowser : IDisposable
         }
         page["data"] = data;
         page["status"] = _status;
+        page["main"] = _main;
+        if (still is not null) page["still"] = Keep(Convert.FromBase64String(still), "image/webp");
         return page;
     }
 

@@ -101,7 +101,7 @@ const wait = async (code, ms) => { for (let t = 0; t < ms; t += 150) { if (await
 const bring = async (url) => {
   await click('Bring in a site'); await sleep(250); await a.click(...await a.at('.imp-from input')); await a.type(url); await click('Open it');
   await wait(`return !!document.querySelector('.imp-pages')`, 60000);
-  await a.ev(`document.querySelectorAll('.imp-pages input').forEach((x,i)=>{if(x.checked!==(i===0))x.click()});return 1`); await click('Bring it in');
+  await a.ev(`document.querySelectorAll('.imp-pages input').forEach((x,i)=>{if(x.checked!==(i===0))x.click()});[...document.querySelectorAll('.imp-how button')].at(-1)?.click();return 1`); await click('Bring it in');
   return wait(`return !document.querySelector('.dialog')`, 60000);
 };
 const node = (word) => `(()=>{let r;M.walk(st.root(),n=>{if((n.html||'').replace(/<[^>]*>|&nbsp;/g,' ').replace(/\\s+/g,' ').trim()===${J(word)})r=n});return r})()`;

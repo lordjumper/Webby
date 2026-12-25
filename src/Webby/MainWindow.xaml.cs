@@ -68,11 +68,26 @@ public partial class MainWindow : Window
             if (!e.Uri.StartsWith($"https://{AppHost}/")) { e.Cancel = true; Bridge.OpenUrl(e.Uri); }
         };
         core.NewWindowRequested += (_, e) => { e.Handled = true; Bridge.OpenUrl(e.Uri); };
+        core.FrameCreated += (_, e) => Watch(e.Frame);
         core.ProcessFailed += (_, e) =>
         {
             if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) core.Reload();
         };
         core.Navigate($"https://{AppHost}/index.html");
+    }
+
+    // a second lock on copied pages; the first is the policy in live.html, which stops requests before they are made
+    private static void Watch(CoreWebView2Frame frame)
+    {
+        var copied = false;
+        frame.FrameCreated += (_, e) => Watch(e.Frame);
+        frame.PermissionRequested += (_, e) => { if (copied) { e.State = CoreWebView2PermissionState.Deny; e.Handled = true; } };
+        frame.NavigationStarting += (_, e) =>
+        {
+            var live = Uri.TryCreate(e.Uri, UriKind.Absolute, out var u) && u.Host == ProjectHost && System.Text.RegularExpressions.Regex.IsMatch(u.AbsolutePath, "^/(~[0-9]+/)?live/");
+            if (live) copied = true;
+            else if (copied && e.Uri != "about:blank") e.Cancel = true;
+        };
     }
 
     private void ServeProjectFile(object? sender, CoreWebView2WebResourceRequestedEventArgs e)

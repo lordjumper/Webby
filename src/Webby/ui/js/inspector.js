@@ -7,6 +7,7 @@ import { computed, playOnce, elOf, editText } from './canvas.js';
 import { num, seg, select, toggle, range, text, color, gradient, parseGradient, fontPicker, row, cols, iconBtn, popover, closePopover, menu, toast, confirmBox } from './controls.js';
 import { pickAsset, importAssets } from './left.js';
 import { openCode } from './code.js';
+import { editLive } from './live.js';
 import { PROJECT_URL } from './host.js';
 import { fileName, LANGUAGES, SAID, langName, isLang, langsOf, translate, checkRedirects } from './output.js';
 import { translateDialog } from './screens.js';
@@ -60,6 +61,7 @@ function design(n, isRoot) {
   const cont = M.isContainer(n), txt = M.isText(n), p = isRoot ? null : M.parentOf(root(), n.id);
   const pos = ph('position'), loose = ['absolute', 'fixed'].includes(pos);
   return [
+    n.type === 'live' && section('t', 'Copied page', [h('button', { class: 'btn small', onclick: () => editLive(n) }, icon('pencil', 14), 'Edit words and pictures'), h('p', { class: 'hint' }, 'This page runs its own code in a sealed frame, so its animations and 3D work. It can’t see the rest of your site or reach the internet, so its forms don’t send.')]),
     cont && layoutSec(n),
     isRoot ? null : section('size', 'Size', [
       cols(N('W', 'width'), N('H', 'height')), cols(N('Min W', 'min-width'), N('Max W', 'max-width')), cols(N('Min H', 'min-height'), N('Max H', 'max-height')),
@@ -409,6 +411,7 @@ function pageSettings() {
     section('p2', 'Whole site', [
       row('Site name', text({ value: pr.name, set: (v) => st.commit(() => { pr.name = v || pr.name; }) })), row('Web address', text({ value: pr.url, ph: 'https://example.com', set: (v) => set(pr, 'url')(v.replace(/\/+$/, '')) })), fileRow('Icon', pr.favicon, 'images', set(pr, 'favicon')), row('Language', text({ value: pr.lang, set: (v) => set(pr, 'lang')(v || 'en') })),
       row('Smooth scrolling', toggle({ value: pr.smooth, label: 'Smooth scrolling', set: set(pr, 'smooth') })), row('Fade between pages', toggle({ value: pr.transitions, label: 'Fade between pages', set: set(pr, 'transitions') })),
+      pr.copied?.length ? [row('Open the original site', toggle({ value: !!pr.leave, label: 'Open the original site', set: set(pr, 'leave') })), h('p', { class: 'hint' }, `Copied from ${pr.copied.join(', ')}. Links to pages you haven’t copied do nothing. Switch this on to send visitors to the original instead.`)] : null,
     ]),
     section('p-lang', 'Languages', [
       h('p', { class: 'hint' }, `The site is written in ${langName(pr.lang || 'en')}. Each language you add gets its own pages, such as /fr/.`),

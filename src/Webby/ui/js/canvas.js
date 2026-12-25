@@ -3,7 +3,7 @@ import * as M from './model.js';
 import { BREAKPOINTS, BASE_CSS, ALL_FEATURE_CSS, describe, treeCss, themeCss, googleFontsUrl, linkedIds, VOID, ease } from './generate.js';
 import * as st from './store.js';
 import { PROJECT_URL } from './host.js';
-import { translate } from './output.js';
+import { translate, held } from './output.js';
 const { state, byId, root } = st;
 const said = (n, lang) => (lang && n.tr?.[lang]?.html) || n.html;
 
@@ -75,6 +75,7 @@ function build(node, parent, seen) {
     cache.set(node.id, c);
   }
   delete d.attrs.loading;
+  if (node.live) { d.attrs.src = held(d.attrs.src); delete d.attrs.sandbox; } // the frame inside is the sealed one
   if (d.tag === 'img' && !d.attrs.src) { d.attrs.src = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="640" height="480"/%3E'; d.attrs['data-w-ph'] = ''; }
   if ((d.tag === 'video' || d.tag === 'iframe') && !d.attrs.src) d.attrs['data-w-ph'] = '';
   if (['frames', 'lottie'].includes(node.type) && !(node.fx.frames?.images?.length || node.fx.lottie?.src)) d.attrs['data-w-ph'] = '';
@@ -237,6 +238,7 @@ function onDown(e) {
       const twice = lastTap.id === n.id && ev.timeStamp - lastTap.at < 400;
       lastTap = { id: twice ? null : n.id, at: ev.timeStamp };
       if (twice && M.isText(n)) editText(n.id);
+      if (twice && n.live) st.emit('live', n);
     },
   });
 }

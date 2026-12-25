@@ -32,6 +32,7 @@ public static class Library
             var kept = new JsonArray();
             foreach (var f in files.Distinct())
             {
+                if (f.StartsWith("live/")) { if (find(f + "/webby-live.js") is { } mark) { CopyFolder(Path.GetDirectoryName(mark)!, Bridge.Inside(Path.Combine(dir, "live"), Path.Combine(dir, f))); kept.Add(f); } continue; }
                 if (find(f) is not { } from) continue;
                 var to = Bridge.Inside(Path.Combine(dir, "assets"), Path.Combine(dir, f));
                 Directory.CreateDirectory(Path.GetDirectoryName(to)!);
@@ -47,6 +48,16 @@ public static class Library
         return List();
     }
 
+    public static void CopyFolder(string from, string to)
+    {
+        foreach (var f in Directory.EnumerateFiles(from, "*", System.IO.SearchOption.AllDirectories))
+        {
+            var d = Path.Combine(to, Path.GetRelativePath(from, f));
+            Directory.CreateDirectory(Path.GetDirectoryName(d)!);
+            File.Copy(f, d, true);
+        }
+    }
+
     public static JsonObject Use(string id, string project)
     {
         var dir = Folder(id);
@@ -56,7 +67,18 @@ public static class Library
     // copies the files into the project; a different file with the same name sends them all to a folder of their own
     public static JsonObject Bring(IEnumerable<string> list, string dir, string project, string from)
     {
-        var files = list.ToList();
+        var map = new JsonObject();
+        var all = list.ToList();
+        foreach (var f in all.Where(x => x.StartsWith("live/")))
+        {
+            var src = Bridge.Inside(Path.Combine(dir, "live"), Path.Combine(dir, f));
+            if (!Directory.Exists(src)) continue;
+            var name = f;
+            for (var i = 2; Directory.Exists(Bridge.Inside(Path.Combine(project, "live"), Path.Combine(project, name))); i++) name = $"{f}-{i}";
+            CopyFolder(src, Path.Combine(project, name));
+            if (name != f) map[f] = name;
+        }
+        var files = all.Where(x => !x.StartsWith("live/")).ToList();
         var folder = Regex.Replace(from.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-') is { Length: > 0 } f0 ? f0 : "copied";
         var root = Path.Combine(project, "assets");
         string From(string f) => Bridge.Inside(Path.Combine(dir, "assets"), Path.Combine(dir, f));
@@ -65,7 +87,6 @@ public static class Library
         string Moved(string f, string to) => f.Split('/', 3) is { Length: 3 } p ? $"{p[0]}/{p[1]}/{to}/{p[2]}" : f;
         var spare = folder;
         for (var n = 2; clash && n < 100 && files.Any(f => File.Exists(To(Moved(f, spare))) && !Same(From(f), To(Moved(f, spare)))); n++) spare = $"{folder}-{n}";
-        var map = new JsonObject();
         foreach (var f in files)
         {
             var name = clash ? Moved(f, spare) : f;

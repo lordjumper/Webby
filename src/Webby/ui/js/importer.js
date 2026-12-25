@@ -8,17 +8,19 @@ import { linkRepeats } from './components.js';
 import { parse, linksIn, clean, nameFrom, convert } from './import-web.js';
 import { figmaLink, framesIn, convertFrames } from './import-figma.js';
 import { rgb, contrast } from './look.js';
+import { keepPages } from './live.js';
+import { siteOf } from './output.js';
 const { state } = st;
 const MOST = 20;
 
 export async function importDialog({ enter }) {
-  let from = 'web', address = '', found = null, busy = '', close;
+  let from = 'web', address = '', found = null, busy = '', close, how = 'build';
   const body = h('div', { class: 'pub' }), info = await call('publish.info');
   const open = async (url, show) => {
     const got = await call('import.page', { url, show: !!show }), doc = parse(got.html), first = { url: got.url, name: 'Home', on: true, page: got }, rest = linksIn(doc, got.url).filter((l) => clean(l.url) !== clean(got.url)).slice(0, 60);
     if (new URL(got.url).pathname.replace(/\/$/, '')) first.name = nameFrom(got.url);
     offer([first, ...rest.map((l) => ({ ...l, on: !show && !got.blocked && rest.length <= 6 }))], doc.title.split(/[|–—·]/)[0].trim() || new URL(got.url).host, webGo);
-    found.again = got.url; found.blocked = got.blocked;
+    found.again = got.url; found.blocked = got.blocked; found.can = !got.plain && !!got.main; how = found.suits = found.can && got.alive ? 'live' : 'build';
   };
   const run = async (label, fn) => { if (busy) return; busy = label; draw(); try { await fn(); } catch (e) { toast(e.message || String(e)); } finally { busy = ''; if (body.isConnected) draw(); } };
   const offer = (list, name, go) => { found = { list, name, go }; };
@@ -41,7 +43,8 @@ export async function importDialog({ enter }) {
     if (found) {
       return body.replaceChildren(found.blocked ? h('p', { class: 'imp-warn' }, 'This site is checking for robots, so Webby only sees the check. Open it in a window, pass the check yourself, then bring it in.') : '', h('p', {}, found.list.length > 1 ? 'Choose what to bring in.' : 'Found one page.'),
         h('div', { class: 'imp-pages' }, found.list.map((p) => h('label', {}, h('input', { type: 'checkbox', checked: p.on, onchange: (e) => { p.on = e.target.checked; } }), h('span', {}, p.name), h('small', {}, p.note || p.url.replace(/^https?:\/\//, ''))))),
-        h('p', { class: 'hint' }, from === 'figma' ? 'Text, colours, layout and pictures come across. Prototype links and animations don’t.' : 'Layout, text, pictures, fonts and hover styles come across. Menus, tabs, accordions and sliders are rebuilt where Webby recognises them. Other scripts are left out.'),
+        found.can ? h('div', { class: 'imp-how', role: 'radiogroup', 'aria-label': 'How to bring it in' }, [['live', 'Copy it exactly', 'Looks and moves like the original, 3D included. You can change its words and pictures.'], ['build', 'Take it apart', 'For redesigning it. Move, restyle and add anything, but 3D and complex animation become still pictures.']].map(([k, a, b]) => h('button', { class: how === k ? 'on' : '', role: 'radio', 'aria-checked': String(how === k), onclick: () => { how = k; draw(); } }, h('strong', {}, a), h('small', {}, b), k === found.suits ? h('small', { class: 'imp-best' }, 'Suggested for this page') : ''))) : '',
+        found.can && how === 'live' ? '' : h('p', { class: 'hint' }, from === 'figma' ? 'Text, colours, layout and pictures come across. Prototype links and animations don’t.' : 'Layout, text, pictures, fonts and hover styles come across. Menus, tabs, accordions and sliders are rebuilt where Webby recognises them. Other scripts are left out.'),
         found.again ? h('button', { class: 'btn small', onclick: () => { const u = found.again; run('Waiting for you to choose Use this page', () => open(u, true)); } }, icon('app-window', 14), 'Open it in a window first') : '',
         h('button', { class: 'btn small', onclick: () => { found = null; draw(); } }, 'Choose something else'));
     }
@@ -62,7 +65,7 @@ export async function importDialog({ enter }) {
     const { go, name } = found;
     await run('Bringing it in', async () => {
       if (enter) { const pr = M.newProject(name.slice(0, 60) || 'My site'); M.newPage(pr, 'Home'); enter(await call('project.create', { name: pr.name, json: JSON.stringify(pr) })); }
-      const say = await go(picked, (t) => { busy = t; draw(); }, !!enter).finally(() => call('import.done').catch(() => {}));
+      const say = await go(picked, (t) => { busy = t; draw(); }, !!enter, found?.can && how === 'live').finally(() => call('import.done').catch(() => {}));
       shut(); toast(say);
     });
     return false;
@@ -85,16 +88,17 @@ function place(node, got) {
   if (node.css) node.css = css(node.css);
   for (const k of ['src', 'poster']) if (/^https?:/.test(node.attrs[k] || '') && node.type !== 'iframe') node.attrs[k] = local(node.attrs[k]);
 }
-function addPages(list, fresh) {
+function addPages(list, fresh, copied = []) {
   const pr = state.project, made = [], first = pr.pages[0], used = new Set(pr.pages.filter((p) => !(fresh && p === first)).map((p) => p.slug));
   st.commit(() => {
     for (const x of list) {
       const p = M.newPage(pr, x.name, x.sections); if (x.id) p.id = x.id;
       let s = x.slug || slug(x.name) || 'page'; if (s === 'index') s = 'home'; const base = s; for (let i = 2; used.has(s); i++) s = `${base}-${i}`; used.add(s);
-      Object.assign(p, { slug: s, title: x.title || '', desc: x.desc || '', css: x.css || '' }); p.root.styles = x.body || p.root.styles; if (x.cursor) { const c = rgb(String(x.cursor.color || '')), seen = c[3] > 0.2; p.root.fx.cursor = { type: seen ? 'dot' : 'ring', color: seen ? hexOf(x.cursor.color) : '#ffffff', size: Math.min(80, Math.max(8, Math.round(+x.cursor.size) || 14)), ...(seen ? { blend: false } : {}) }; } made.push(p);
+      Object.assign(p, { slug: s, title: x.title || '', desc: x.desc || '', css: x.css || '', ...(x.from ? { from: x.from } : {}) }); p.root.styles = x.body || p.root.styles; if (x.cursor) { const c = rgb(String(x.cursor.color || '')), seen = c[3] > 0.2; p.root.fx.cursor = { type: seen ? 'dot' : 'ring', color: seen ? hexOf(x.cursor.color) : '#ffffff', size: Math.min(80, Math.max(8, Math.round(+x.cursor.size) || 14)), ...(seen ? { blend: false } : {}) }; } made.push(p);
     }
     if (fresh && made.length) { pr.pages = pr.pages.filter((p) => p !== first); state.pageId = made[0].id; }
     if (fresh && list.some((x) => x.smooth)) pr.smooth = true;
+    if (copied.length) pr.copied = [...new Set([...(pr.copied || []), ...copied])];
     linkRepeats(pr, made);
   });
   st.goPage(made[0].id);
@@ -117,12 +121,14 @@ function adoptTheme(pr, list) {
 }
 const hexOf = (c) => `#${rgb(c).slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`;
 
-async function webGo(picked, tell, fresh) {
+async function webGo(picked, tell, fresh, live) {
   const get = fetcher(), pages = [], ids = new Map(), missing = [];
   let n = 0;
   const loaded = [];
   for (const p of picked) { tell(`Opening ${++n} of ${picked.length}`); try { const got = p.page || await call('import.page', { url: p.url }); if (got.blocked) { missing.push(`${p.name} (robot check)`); continue; } const id = M.N('page', 'x').id; ids.set(clean(got.url), id); ids.set(clean(p.url), id); loaded.push({ ...p, id, got, html: got.html, url: got.url }); } catch { missing.push(p.name); } }
   if (!loaded.length) throw new Error('None of those pages could be opened.');
+  const copied = [...new Set(loaded.filter((p) => !p.got.plain && !/\.invalid$/.test(new URL(p.url).hostname)).map((p) => siteOf(p.url)))];
+  if (live) return liveGo(loaded, tell, fresh, missing, get, copied);
   const faces = [];
   for (const p of loaded) {
     tell(`Rebuilding ${p.name}`);
@@ -134,7 +140,7 @@ async function webGo(picked, tell, fresh) {
     if (p.got.cursor) r.cursor = p.got.cursor; r.smooth = p.got.smooth;
     if (r.words < 20 && r.count < 3) { missing.push(`${p.name} (nothing on it could be read)`); continue; }
     faces.push(...r.faces.map((f) => ({ family: f.getPropertyValue('font-family').replace(/["']/g, ''), src: f.getPropertyValue('src'), weight: f.getPropertyValue('font-weight'), style: f.getPropertyValue('font-style'), range: f.getPropertyValue('unicode-range') })));
-    pages.push({ ...r, id: p.id, name: p.name, slug: slug(nameFrom(p.url)), title: r.title.slice(0, 120), desc: desc.slice(0, 300) });
+    pages.push({ ...r, id: p.id, from: clean(p.url), name: p.name, slug: slug(nameFrom(p.url)), title: r.title.slice(0, 120), desc: desc.slice(0, 300) });
   }
   if (!pages.length) throw new Error('Webby couldn’t find anything on that page to bring in. Try Open it in a window first.');
   tell('Bringing in pictures and fonts');
@@ -148,11 +154,21 @@ async function webGo(picked, tell, fresh) {
   const got = await get([...files, ...[...pick.values()].slice(0, 24).map((f) => f.u)]);
   pages.forEach((p) => { p.sections.forEach((s) => M.walk(s, (x) => place(x, got))); place({ styles: p.body, attrs: {} }, got); p.css = p.css.replace(/url\("https?:[^"]*"\)/g, 'none'); });
   const pr = state.project; if (fresh) adoptTheme(pr, pages);
-  addPages(pages, fresh);
+  addPages(pages, fresh, copied);
   st.commit(() => { for (const f of [...pick.values()].slice(0, 24)) if (got[f.u]?.path) pr.fonts.push({ family: f.family, file: got[f.u].path, ...(/^(\d{1,4}|normal|bold)( \d{1,4})?$/.test(f.weight) ? { weight: f.weight } : {}), ...(/italic|oblique/.test(f.style) ? { style: 'italic' } : {}) }); });
   const lost = [...files].filter((u) => !got[u]?.path).length;
   const plain = loaded.filter((p) => p.got.plain);
   return [`${pages.length} page${pages.length > 1 ? 's' : ''} brought in.`, missing.length ? `Left out: ${missing.join(', ')}.` : '', plain.length ? `${plain.map((p) => p.name).join(', ')} came in without its scripts running, so parts may be missing. ${plain[0].got.plain}` : '', lost ? `${lost} file${lost > 1 ? 's' : ''} couldn’t be fetched.` : ''].filter(Boolean).join(' ');
+}
+async function liveGo(loaded, tell, fresh, missing, get, copied) {
+  const bad = loaded.filter((p) => !p.got.main || p.got.plain), kept = await keepPages(loaded.filter((p) => !bad.includes(p)), tell), stills = await get(kept.map((p) => p.got.still).filter(Boolean));
+  const pages = kept.map((p) => {
+    const doc = parse(p.html), still = stills[p.got.still]?.path, s = p.node.styles.desktop;
+    if (still) Object.assign(s, { 'background-image': `url("${still}")`, 'background-size': 'cover', 'background-position': 'center' });
+    return { id: p.id, from: clean(p.url), name: p.name, slug: slug(nameFrom(p.url)), title: (p.got.title || doc.title).slice(0, 120), desc: (doc.querySelector('meta[name=description i]')?.getAttribute('content') || '').slice(0, 300), sections: [p.node], body: { desktop: { margin: '0', ...(p.got.back ? { 'background-color': p.got.back } : {}) } } };
+  });
+  addPages(pages, fresh, copied); if (fresh) st.commit(() => { state.project.smooth = false; });
+  return [`${pages.length} page${pages.length > 1 ? 's' : ''} copied and running.`, 'Select one and choose Edit words and pictures to change it.', missing.length || bad.length ? `Left out: ${[...missing, ...bad.map((p) => p.name)].join(', ')}.` : ''].filter(Boolean).join(' ');
 }
 const collect = (sections) => { const out = []; sections.forEach((s) => M.walk(s, (n) => { out.push(n.styles); })); return out; };
 

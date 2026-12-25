@@ -1,4 +1,4 @@
-import { fileName, checkRedirects, forVercel, forToml } from './output.js';
+import { fileName, checkRedirects, forVercel, forToml, liveHeaders } from './output.js';
 export const DBS = { supabase: 'Supabase', postgres: 'PostgreSQL', mysql: 'MySQL', mongo: 'MongoDB' };
 export const DB_NOTES = {
   supabase: 'Pages talk to Supabase directly. Its row level security decides who sees what.',
@@ -292,14 +292,18 @@ export async function contentPolicy(pr, files) {
   return `default-src 'self'; script-src ${j('script')}; style-src ${j('style')}; font-src ${j('font')}; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src ${j('connect')} blob: data:; worker-src 'self' blob:; frame-src 'self' https:; form-action ${j('form')}; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; upgrade-insecure-requests`;
 }
 const DRIVERS = { postgres: ['pg', '8.23.1'], mysql: ['mysql2', '3.27.0'], mongo: ['mongodb', '8.0.0'] };
+export const widgetHosts = (d) => widgetsOn(d).flatMap(([k]) => Object.values(WIDGETS[k][5]).flatMap((v) => String(v).split(/\s+/))).filter((v) => /^https:/.test(v));
 export async function packageSite(pr, site, fileOf) {
   const d = dataOf(pr);
   if (!isHosted(d)) return site;
   const blog = blogOf(d), postFile = blog && fileOf(pr.pages.find((p) => p.id === blog.page) || {}), postHtml = blog && site.files.find((f) => f.path === postFile)?.text;
+  // two policies on one address both apply, so with a copied page the main one goes in the pages themselves
+  const policy = await contentPolicy(pr, site.files), sealed = !!site.live?.length;
+  if (sealed) site = { ...site, files: site.files.map((f) => (f.path.endsWith('.html') ? { ...f, text: f.text.replace(/<head>/, () => `<head>\n<meta http-equiv="Content-Security-Policy" content="${policy.replace(/ frame-ancestors [^;]+;/, '').replace(/"/g, '&quot;')}">`) } : f)) };
   const server = usesServer(d), files = site.files.filter((f) => !blog || f.path !== postFile).map((f) => ({ ...f, path: `public/${f.path}` })), runtime = site.runtime.map((r) => ({ ...r, to: `public/${r.to}` })), add = (path, text) => files.push({ path, text });
-  const moved = checkRedirects(pr).good, headers = [['Content-Security-Policy', await contentPolicy(pr, site.files)], ['Strict-Transport-Security', 'max-age=31536000; includeSubDomains'], ['X-Content-Type-Options', 'nosniff'], ['X-Frame-Options', 'SAMEORIGIN'], ['Referrer-Policy', 'strict-origin-when-cross-origin'], ['Cross-Origin-Opener-Policy', 'same-origin-allow-popups'], ['Permissions-Policy', 'camera=(), microphone=(), geolocation=()']];
-  add('vercel.json', `${JSON.stringify({ $schema: 'https://openapi.vercel.sh/vercel.json', outputDirectory: 'public', ...(moved.length ? { redirects: forVercel(moved) } : {}), ...(server ? { rewrites: [{ source: '/api/:path*', destination: '/api/index?__path=:path*' }, ...(blog ? [{ source: '/blog/:path*', destination: '/api/index?__path=blog/:path*' }] : [])] } : {}), headers: [{ source: '/(.*)', headers: headers.map(([key, value]) => ({ key, value })) }] }, null, 2)}\n`);
-  add('netlify.toml', `[build]\n  publish = "public"\n${server ? '\n[functions]\n  directory = "netlify/functions"\n  node_bundler = "esbuild"\n' : ''}\n[[headers]]\n  for = "/*"\n  [headers.values]\n${headers.map(([k, v]) => `    ${k} = ${JSON.stringify(v)}`).join('\n')}\n${forToml(moved)}`);
+  const moved = checkRedirects(pr).good, headers = [['Content-Security-Policy', sealed ? "frame-ancestors 'self'" : policy], ['Strict-Transport-Security', 'max-age=31536000; includeSubDomains'], ['X-Content-Type-Options', 'nosniff'], ['X-Frame-Options', 'SAMEORIGIN'], ['Referrer-Policy', 'strict-origin-when-cross-origin'], ['Cross-Origin-Opener-Policy', 'same-origin-allow-popups'], ['Permissions-Policy', 'camera=(), microphone=(), geolocation=()']];
+  add('vercel.json', `${JSON.stringify({ $schema: 'https://openapi.vercel.sh/vercel.json', outputDirectory: 'public', ...(moved.length ? { redirects: forVercel(moved) } : {}), ...(server ? { rewrites: [{ source: '/api/:path*', destination: '/api/index?__path=:path*' }, ...(blog ? [{ source: '/blog/:path*', destination: '/api/index?__path=blog/:path*' }] : [])] } : {}), headers: [{ source: '/(.*)', headers: headers.map(([key, value]) => ({ key, value })) }, ...(sealed ? [{ source: '/live/(.*)', headers: liveHeaders.map(([key, value]) => ({ key, value })) }] : [])] }, null, 2)}\n`);
+  add('netlify.toml', `[build]\n  publish = "public"\n${server ? '\n[functions]\n  directory = "netlify/functions"\n  node_bundler = "esbuild"\n' : ''}\n[[headers]]\n  for = "/*"\n  [headers.values]\n${headers.map(([k, v]) => `    ${k} = ${JSON.stringify(v)}`).join('\n')}\n${sealed ? `\n[[headers]]\n  for = "/live/*"\n  [headers.values]\n${liveHeaders.map(([k, v]) => `    ${k} = ${JSON.stringify(v)}`).join('\n')}\n` : ''}${forToml(moved)}`);
   const sql = setupSql(pr); if (sql) add('database.sql', sql);
   add('.gitignore', '.env\n.env.*\n!.env.example\nnode_modules/\n.vercel/\n.netlify/\n');
   if (server) {

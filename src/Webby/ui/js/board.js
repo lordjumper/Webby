@@ -49,7 +49,7 @@ export function picture(p, pr = state.project, bp = state.bp) {
     if (n.fx.shader) { const c = n.fx.shader.colors || []; looks += `.${n.cls}{background-image:linear-gradient(115deg, ${c.slice(0, 3).join(', ') || '#888, #444'})}\n`; }
     if (n.fx.w3d) looks += `.${n.cls}{background:radial-gradient(circle at 50% 50%, color-mix(in srgb, ${n.fx.w3d.color || '#aaaaaa'} 85%, transparent) 0 min(24%, 190px), transparent calc(min(24%, 190px) + 1px)) center / 100% 100% no-repeat}\n`;
   });
-  const body = attrString(describe(p.root, env, null).attrs), inner = p.root.children.map((c) => renderHtml(c, env, 1, p.root)).join('').replace(/ loading="lazy"/g, '').replace(/ autoplay(="[^"]*")?/g, '');
+  const body = attrString(describe(p.root, env, null).attrs), inner = p.root.children.map((c) => renderHtml(c, env, 1, p.root)).join('').replace(/(<iframe\b[^>]*?)\ssrc="[^"]*"([^>]*\sdata-live=)/g, '$1$2').replace(/ loading="lazy"/g, '').replace(/ autoplay(="[^"]*")?/g, '');
   const css = still(`${themeCss(pr, PROJECT_URL, 'base')}\n${BASE_CSS}\n${ALL_FEATURE_CSS}\n${treeCss(p.root, { prefix: PROJECT_URL, anims: false })}\n${`${pr.css}\n${p.css}`.replace(/url\((["']?)assets\//g, `url($1${PROJECT_URL}assets/`)}`);
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${esc(googleFontsUrl(pr) || 'data:text/css,')}"><style>${css.replace(/<\/style/gi, '')}\n${looks}html{overflow:hidden;height:auto!important}body{min-height:0!important}img:not([src]),img[src=""]{background:rgb(128 128 128/.25)}[data-reveal],[data-text]{opacity:1!important;clip-path:none!important}</style></head><body${body}>${still(inner)}</body></html>`;
 }

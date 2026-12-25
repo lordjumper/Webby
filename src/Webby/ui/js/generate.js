@@ -1,6 +1,6 @@
 import { collapse, slug, esc } from './util.js';
 import { TYPES, walk } from './model.js';
-import { langsOf, langName, isRtl } from './output.js';
+import { langsOf, langName, isRtl, liveAttrs } from './output.js';
 
 export const BREAKPOINTS = { desktop: { label: 'Desktop', width: 1440 }, tablet: { label: 'Tablet', width: 820, max: 991 }, mobile: { label: 'Phone', width: 390, max: 599 } };
 export const STATES = { '': 'Normal', hover: 'Hover', active: 'Pressed', focus: 'Focus' };
@@ -286,6 +286,10 @@ export function describe(node, env, parent) {
     if (v === false || v == null) continue;
     attrs[k] = k === 'href' ? env.href(v) : ['src', 'poster', 'data'].includes(k) ? asset(v) : v;
   }
+  if (node.live) {
+    const a = liveAttrs(node.live); env.lives?.add(node.live.dir); env.features.add('live');
+    Object.assign(attrs, a, { src: env.asset(a.src.split('?')[0]) + `?${a.src.split('?')[1]}`, 'data-live': JSON.stringify({ pages: Object.fromEntries(env.project.pages.filter((p) => p.from).map((p) => [p.from, env.href(`page:${p.id}`)])), out: node.live.out || [] }) });
+  }
   if (attrs.href && tag !== 'a') tag = 'a';
   if (tag === 'a' && attrs.target === '_blank' && !attrs.rel) attrs.rel = 'noopener';
   if (env.linked.has(node.id) && !attrs.id) attrs.id = node.cls;
@@ -293,7 +297,7 @@ export function describe(node, env, parent) {
   if (tag === 'img') { attrs.alt = attrs.alt ?? ''; attrs.loading = attrs.loading || 'lazy'; }
 
   const d = { tag, attrs, wraps: [], children: node.children || [] };
-  if (T.leaf) { d.children = []; d.html = T.raw === false ? '' : (node.html || '').replace(/(["'(])(assets\/[^"')]+)/g, (_, q, p) => q + asset(p)).replace(/(<a\b[^>]*\shref=")(page:[\w-]+)(?=")/g, (_, a, v) => a + esc(env.href(v))); }
+  if (T.leaf) { d.children = []; d.html = T.raw === false ? '' : (node.html || '').replace(/(["'(])(assets\/[^"')]+)/g, (_, q, p) => q + asset(p)).replace(/(<a\b[^>]*\shref=")(page:[\w-]+|https?:[^"]+)(?=")/g, (_, a, v) => { const u = v.replace(/&amp;/g, '&'), to = env.href(u); return a + (to === u ? v : esc(to)); }); }
   const data = (name, value) => { attrs[`data-${name}`] = value; };
 
   for (const [name, raw] of Object.entries(node.fx || {})) {

@@ -454,6 +454,7 @@ globalThis.webbyCapture = (() => {
     const b = cs(body), h = cs(document.documentElement), clear = (c) => /rgba\(0, 0, 0, 0\)|transparent/.test(c), words = text(body);
     const smooth = !!(globalThis.lenis || document.querySelector('html.lenis, [data-lenis], [data-scroll-container], #smooth-wrapper') || /\blenis\b/.test(document.documentElement.className));
     return JSON.stringify({
+      alive: scenes.length > 2 || [...document.querySelectorAll('canvas')].some((c) => c.width * c.height > 60000 && c.getBoundingClientRect().width > innerWidth * 0.4),
       url: location.href, title: document.title, data, sheets, smooth, cursor: found.cursor || null,
       back: clear(b.backgroundColor) ? (clear(h.backgroundColor) ? '' : h.backgroundColor) : b.backgroundColor, ink: b.color,
       blocked: words.length < 1500 && /just a moment|verify (that )?you are (a )?human|checking your browser|attention required|access denied|are you a robot|enable javascript and cookies|unusual traffic|pardon our interruption/i.test(`${document.title} ${words}`),

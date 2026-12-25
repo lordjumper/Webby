@@ -8,7 +8,7 @@ public sealed class StaticServer : IDisposable
 {
     private static readonly Dictionary<string, string> Types = new(StringComparer.OrdinalIgnoreCase)
     {
-        [".html"] = "text/html; charset=utf-8", [".css"] = "text/css; charset=utf-8", [".js"] = "text/javascript; charset=utf-8",
+        [".html"] = "text/html; charset=utf-8", [".css"] = "text/css; charset=utf-8", [".js"] = "text/javascript; charset=utf-8", [".mjs"] = "text/javascript; charset=utf-8", [".wasm"] = "application/wasm",
         [".json"] = "application/json", [".svg"] = "image/svg+xml", [".png"] = "image/png", [".jpg"] = "image/jpeg", [".jpeg"] = "image/jpeg",
         [".gif"] = "image/gif", [".webp"] = "image/webp", [".avif"] = "image/avif", [".ico"] = "image/x-icon", [".mp4"] = "video/mp4",
         [".webm"] = "video/webm", [".mp3"] = "audio/mpeg", [".wav"] = "audio/wav", [".ogg"] = "audio/ogg", [".woff"] = "font/woff", [".woff2"] = "font/woff2", [".ttf"] = "font/ttf",
@@ -78,6 +78,12 @@ public sealed class StaticServer : IDisposable
             long start = 0, end = fs.Length - 1;
             res.ContentType = TypeOf(file);
             res.Headers["Cache-Control"] = "no-store";
+            if (file.StartsWith(Path.Combine(root, "live") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) 
+            {
+                // sealed frames have no origin of their own
+                res.Headers["Access-Control-Allow-Origin"] = "*";
+                res.Headers["Content-Security-Policy"] = "sandbox allow-scripts allow-pointer-lock";
+            }
             res.Headers["Accept-Ranges"] = "bytes";
             if (res.StatusCode != 404 && ParseRange(ctx.Request.Headers["Range"], fs.Length) is var (s, en))
             {

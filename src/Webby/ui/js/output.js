@@ -1,5 +1,25 @@
 export const fileName = (pr, p) => (pr.pages[0] === p ? 'index.html' : pr.notFound === p.id ? '404.html' : `${p.slug}.html`);
 
+export const clean = (u) => { try { const x = new URL(u); return (x.host + x.pathname).replace(/\/index\.html?$/i, '/').replace(/\/$/, '').toLowerCase(); } catch { return u; } };
+export const siteOf = (u) => { try { const p = new URL(u).hostname.split('.'); return p.slice(p.length > 2 && p.at(-1).length === 2 && p.at(-2).length <= 3 ? -3 : -2).join('.'); } catch { return ''; } };
+// links to the site a project was copied from: a copied page opens, the rest stay put
+export function ownLink(pr, v) {
+  if (!pr.copied?.length || pr.leave || !/^https?:/i.test(v) || !pr.copied.includes(siteOf(v))) return v;
+  const p = pr.pages.find((x) => x.from === clean(v)); if (!p) return '#none';
+  return `page:${p.id}`;
+}
+
+// pages that run their own code, in a sealed frame
+export const short = (s) => { let a = 5381; for (const c of s) a = (a * 33 + c.charCodeAt(0)) >>> 0; return a.toString(36); };
+export const CSP = "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; frame-src 'none'; form-action 'none'; object-src 'none'; base-uri 'none'";
+const SEAL = 'allow-scripts allow-pointer-lock';
+export function liveAttrs(l, edit) {
+  const some = (o) => Object.keys(o || {}).length > 0, name = JSON.stringify({ ...(some(l.text) ? { text: l.text } : {}), ...(some(l.pics) ? { pics: l.pics } : {}), ...(edit ? { edit: 1 } : {}) });
+  return { name, src: `live/${l.dir}/${l.file}?${short(name)}`, sandbox: SEAL, allow: 'autoplay; fullscreen', referrerpolicy: 'no-referrer' };
+}
+export const held = (src) => `https://app.webby.example/live.html?${encodeURIComponent(src)}`; // inside the app
+export const liveHeaders = [['Access-Control-Allow-Origin', '*'], ['Content-Security-Policy', `sandbox ${SEAL}; ${CSP}`]];
+
 export const LANGUAGES = ['ar', 'bg', 'bn', 'ca', 'cs', 'da', 'de', 'el', 'en', 'es', 'et', 'fa', 'fi', 'fr', 'he', 'hi', 'hr', 'hu', 'id', 'it', 'ja', 'ko', 'lt', 'lv', 'ms', 'nb', 'nl', 'pl', 'pt', 'pt-BR', 'ro', 'ru', 'sk', 'sl', 'sr', 'sv', 'th', 'tr', 'uk', 'ur', 'vi', 'zh-Hans', 'zh-Hant'];
 export function langName(code) { try { const n = new Intl.DisplayNames([code], { type: 'language' }).of(code); return n[0].toLocaleUpperCase(code) + n.slice(1); } catch { return code; } }
 export const isLang = (c) => /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(c);

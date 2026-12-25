@@ -178,9 +178,19 @@ public sealed class Bridge(MainWindow window) : IDisposable
             case "publish.run": return await PublishAsync(a);
 
             case "import.page": return await ImportPageAsync(S("url")!, a["show"]?.GetValue<bool>() ?? false);
-            case "import.done": _browser?.Dispose(); _browser = null; return true;
+            case "import.done": _browser?.Dispose(); _browser = _spent = null; return true;
             case "import.pick": return ImportPick(a["folder"]?.GetValue<bool>() ?? false);
             case "import.open": return OpenImport(S("path")!);
+            case "import.live": return await LiveFilesAsync();
+            case "import.liveMore": return new { files = await LiveMoreAsync(a["urls"]!.AsArray().Select(x => x!.GetValue<string>())) };
+            case "import.liveKeep": return await LiveKeepAsync(S("dir")!, a["files"]!.AsArray());
+            case "live.pic":
+                var pic = Inside(Path.Combine(Project, "assets"), Path.Combine(Project, S("from")!));
+                var own = Path.Combine(Inside(Path.Combine(Project, "live"), Path.Combine(Project, "live", S("dir")!)), "own");
+                if (KindOf(pic) != "images") throw new InvalidOperationException("Choose a picture.");
+                Directory.CreateDirectory(own);
+                File.Copy(pic, Path.Combine(own, Path.GetFileName(pic)), true);
+                return new { path = "own/" + Path.GetFileName(pic) };
             case "import.files": return await ImportFilesAsync([.. a["urls"]!.AsArray().Select(x => x!.GetValue<string>())]);
             case "figma.file": return await Publisher.FigmaFileAsync(S("key")!, S("node"));
             case "figma.fills": return await Publisher.FigmaFillsAsync(S("key")!);
@@ -219,7 +229,8 @@ public sealed class Bridge(MainWindow window) : IDisposable
     public string? ProjectAsset(string urlPath)
     {
         if (_project is null) return null;
-        try { var f = Inside(Path.Combine(_project, "assets"), Path.Combine(_project, Regex.Replace(urlPath, "^/~[0-9]+/", "").TrimStart('/'))); return File.Exists(f) ? f : null; }
+        var rel = Regex.Replace(urlPath, "^/~[0-9]+/", "").TrimStart('/');
+        try { var f = Inside(Path.Combine(_project, rel.StartsWith("live/") ? "live" : "assets"), Path.Combine(_project, rel)); return File.Exists(f) ? f : null; }
         catch (InvalidOperationException) { return null; }
     }
 
@@ -389,6 +400,11 @@ public sealed class Bridge(MainWindow window) : IDisposable
         foreach (var f in a["files"]!.AsArray()) await File.WriteAllTextAsync(Dest(f!["path"]!.GetValue<string>()), f["text"]!.GetValue<string>());
         foreach (var r in a["runtime"]!.AsArray())
             File.Copy(Inside(Path.Combine(AppContext.BaseDirectory, "ui", "runtime"), r!["from"]!.GetValue<string>()), Dest(r["to"]!.GetValue<string>()), true);
+        foreach (var l in a["live"] as JsonArray ?? [])
+        {
+            var from = Inside(Path.Combine(Project, "live"), Path.Combine(Project, "live", l!.GetValue<string>()));
+            if (Directory.Exists(from)) foreach (var f in Directory.EnumerateFiles(from, "*", System.IO.SearchOption.AllDirectories)) File.Copy(f, Dest(Web(Path.GetRelativePath(Project, f).Replace('\\', '/'))), true);
+        }
         foreach (var c in a["assets"]!.AsArray())
         {
             if (c is JsonObject made) { await File.WriteAllBytesAsync(Dest(Web(made["path"]!.GetValue<string>())), Convert.FromBase64String(made["data"]!.GetValue<string>())); continue; }
@@ -528,7 +544,8 @@ public sealed class Bridge(MainWindow window) : IDisposable
         try { return Encoding.GetEncoding(charset ?? "utf-8").GetString(d); } catch (ArgumentException) { return Encoding.UTF8.GetString(d); }
     }
 
-    private SafeBrowser? _browser;
+    private SafeBrowser? _browser, _spent;
+    private SafeBrowser? Recorded => _browser ?? _spent;
     private string? _importFrom;
 
     private async Task<object> ImportPageAsync(string url, bool show)
@@ -536,7 +553,12 @@ public sealed class Bridge(MainWindow window) : IDisposable
         if (Local(url) is { } file) return new { html = Decode(await File.ReadAllBytesAsync(file)), url };
         try
         {
-            _browser ??= await SafeBrowser.StartAsync(window);
+            if (_browser is null)
+            {
+                _browser = await SafeBrowser.StartAsync(window);
+                if (_spent is not null) _browser.Take(_spent);
+                _spent = null;
+            }
             var page = await _browser.OpenAsync(url, show);
             _importFrom = new Uri(page["url"]!.GetValue<string>()).GetLeftPart(UriPartial.Authority) + "/";
             return page;
@@ -544,6 +566,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
         catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException or IOException or JsonException or ArgumentException)
         {
             _browser?.Dispose();
+            _spent = Recorded;
             _browser = null;
             if (show) throw;
             try { return await PlainPageAsync(url, e.Message); } catch (InvalidOperationException plain) { throw e is InvalidOperationException && !e.Message.EndsWith("couldn't be opened.") ? e : plain; }
@@ -614,6 +637,77 @@ public sealed class Bridge(MainWindow window) : IDisposable
         return dir;
     }
 
+    private object LiveFile(string url, byte[] data, string type) => new { url, type, size = data.Length, text = Regex.IsMatch(type, "javascript|ecmascript|css|html|json") && data.Length < 20_000_000 ? Decode(data) : null };
+
+    private async Task<object> LiveFilesAsync()
+    {
+        var b = Recorded ?? throw new InvalidOperationException("Open the page again first.");
+        await LiveMoreAsync(b.Parts());
+        return new { files = b.Everything().Select(f => LiveFile(f.Url, f.Data, f.Type)).ToList() };
+    }
+
+    private async Task<List<object>> LiveMoreAsync(IEnumerable<string> urls)
+    {
+        var b = Recorded ?? throw new InvalidOperationException("Open the page again first.");
+        var got = new System.Collections.Concurrent.ConcurrentBag<object>();
+        long total = 0;
+        await Parallel.ForEachAsync(urls.Distinct().Take(300), new ParallelOptions { MaxDegreeOfParallelism = 8 }, async (url, stop) =>
+        {
+            try
+            {
+                if (Interlocked.Read(ref total) > 200_000_000) return;
+                var (data, type, _) = await SafeWeb.GetAsync(url, 60_000_000, stop, _importFrom);
+                Interlocked.Add(ref total, data.Length);
+                if (type.Contains("html") && !url.EndsWith(".html")) return; // a "not found" page
+                b.Add(url, data, type);
+                got.Add(LiveFile(url, data, type));
+            }
+            catch (Exception e) when (e is InvalidOperationException or IOException or System.Net.Http.HttpRequestException or OperationCanceledException or ArgumentException or UriFormatException) { }
+        });
+        return [.. got];
+    }
+
+    // these end up on someone's web server: nothing it could run, no settings files, and pages only at the top
+    private static bool LiveSafe(string path)
+    {
+        var parts = path.Split('/');
+        if (parts.Any(p => p.Length == 0 || p[0] == '.' || !Regex.IsMatch(p, @"^[\w.@~+-]+$"))) return false;
+        if (Regex.IsMatch(path, @"\.(php\d?|pht\w*|phar|cgi|pl|py|rb|sh|asp\w*|ashx|asmx|jsp\w*|cfm|shtml?|stm|config|ini|htaccess)(\.|/|$)", RegexOptions.IgnoreCase)) return false;
+        if (Regex.IsMatch(path, @"^[a-z0-9-]+\.html$")) return true;
+        return parts[0] == "s" && Regex.IsMatch(path, @"\.(js|mjs|css|json|png|jpe?g|webp|avif|gif|svg|ico|mp4|webm|mov|m4v|mp3|m4a|aac|ogg|oga|wav|flac|vtt|srt|glb|gltf|bin|hdr|exr|ktx2?|basis|wasm|drc|fbx|obj|mtl|stl|ply|splat|woff2?|ttf|otf|eot|riv|lottie|splinecode|buf|dat|data|pack|atlas|fnt|frag|vert|glsl|wgsl|cube|txt|csv|map)$", RegexOptions.IgnoreCase);
+    }
+
+    private async Task<object> LiveKeepAsync(string name, JsonArray files)
+    {
+        var b = Recorded ?? throw new InvalidOperationException("Open the page again first.");
+        if (!Regex.IsMatch(name, "^[a-z0-9-]{1,80}$")) name = "site";
+        var root = Path.Combine(Project, "live");
+        var dir = name;
+        for (var i = 2; Directory.Exists(Path.Combine(root, dir)); i++) dir = $"{name}-{i}";
+        var home = Path.Combine(root, dir);
+        var lost = 0;
+        long total = 0;
+        Directory.CreateDirectory(home);
+        try
+        {
+            foreach (var f in files)
+            {
+                var path = f!["path"]!.GetValue<string>();
+                var to = Inside(home, path);
+                if (!LiveSafe(path)) { lost++; continue; }
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                if (f["text"]?.GetValue<string>() is { } text) { await File.WriteAllTextAsync(to, text); continue; }
+                if (b.Any(f["url"]!.GetValue<string>()) is not { } had) { lost++; continue; }
+                if (path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) { if (SafeWeb.CleanSvg(had.Data) is { } drawn) await File.WriteAllBytesAsync(to, drawn); else lost++; continue; }
+                if ((total += had.Data.Length) > MaxTotal) throw new InvalidOperationException("That site is too large to copy.");
+                await File.WriteAllBytesAsync(to, had.Data);
+            }
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "ui", "runtime", "live-frame.js"), Path.Combine(home, "webby-live.js"), true);
+        }
+        catch { Directory.Delete(home, true); throw; }
+        return new { dir, lost };
+    }
+
     private async Task<object> ImportFilesAsync(List<string> urls)
     {
         var results = new JsonObject();
@@ -625,7 +719,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
             try
             {
                 byte[] data; var type = "";
-                if (Local(url) is { } file) data = await File.ReadAllBytesAsync(file, stop); else if (_browser?.File(url) is { } had) (data, type) = had; else (data, type, _) = await SafeWeb.GetAsync(url, 60_000_000, stop, _importFrom);
+                if (Local(url) is { } file) data = await File.ReadAllBytesAsync(file, stop); else if (Recorded?.File(url) is { } had) (data, type) = had; else (data, type, _) = await SafeWeb.GetAsync(url, 60_000_000, stop, _importFrom);
                 if (Interlocked.Add(ref total, data.Length) > MaxTotal) throw new InvalidOperationException("The site is too large.");
                 var ext = SafeWeb.ExtensionOf(data);
                 if (ext == ".svg") data = SafeWeb.CleanSvg(data) ?? throw new InvalidOperationException("Broken drawing.");
