@@ -1,7 +1,6 @@
 import { h, icon, slug, fmtSize, clone, $, esc } from './util.js';
 import * as M from './model.js';
 import * as st from './store.js';
-import * as C from './components.js';
 import { ELEMENTS, BLOCKS, make } from './elements.js';
 import { dataPanel } from './datapanel.js';
 import { FONTS, SCROLLBARS, scrollbarOf } from './generate.js';
@@ -9,11 +8,12 @@ import { insertDrag, reveal } from './canvas.js';
 import { iconBtn, menu, dialog, confirmBox, color, select, toggle, colorPopover, fontPicker, row, toast } from './controls.js';
 import { call, PROJECT_URL } from './host.js';
 import { fileName } from './output.js';
+import { retarget } from './logic-nodes.js';
 import { otherLook } from './look.js';
-import { libraryList, onLibrary } from './library.js';
+import { libraryPanel, libraryHits, setLibraryQuery, onLibrary, loadLibrary } from './library.js';
 const { state, root } = st;
 
-export const TABS = [['insert', 'plus', 'Insert'], ['layers', 'layers', 'Layers'], ['pages', 'files', 'Pages'], ['assets', 'images', 'Files'], ['data', 'database', 'Data'], ['theme', 'palette', 'Theme']];
+export const TABS = [['insert', 'plus', 'Insert'], ['library', 'component', 'Library'], ['layers', 'layers', 'Layers'], ['pages', 'files', 'Pages'], ['assets', 'images', 'Files'], ['data', 'database', 'Data'], ['theme', 'palette', 'Theme']];
 let host, tab = 'insert', query = '', shut = new Set();
 export function initLeft(el, rail) {
   host = el;
@@ -21,14 +21,15 @@ export function initLeft(el, rail) {
   drawRail();
   st.on('doc', () => tab !== 'insert' && !host.contains(document.activeElement?.closest?.('input')) && draw());
   st.on('sel', () => { if (tab === 'layers') { state.sel.forEach((id) => M.pathTo(root(), id).slice(0, -1).forEach((n) => shut.delete(n.id))); draw(); host.querySelector('.ly.on')?.scrollIntoView({ block: 'nearest' }); } });
-  onLibrary(() => tab === 'insert' && draw());
+  onLibrary(() => tab === 'library' && draw()); loadLibrary();
+  st.on('library', () => { tab = 'library'; drawRail(); draw(); });
   st.on('data', () => { tab = 'data'; drawRail(); draw(); });
   st.on('assets', () => tab === 'assets' && draw()); st.on('page', () => draw());
 }
 function draw() {
   if (!state.project) return;
   const top = $('.scroll', host)?.scrollTop || 0;
-  host.replaceChildren(...{ insert, layers, pages, assets, theme, data: () => dataPanel(head) }[tab]());
+  document.querySelector('.peek')?.remove(); host.replaceChildren(...{ insert, library: libraryPanel, layers, pages, assets, theme, data: () => dataPanel(head) }[tab]());
   const s = $('.scroll', host); if (s) s.scrollTop = top;
 }
 const head = (t, ...x) => h('div', { class: 'ph' }, h('h2', {}, t), x);
@@ -39,14 +40,12 @@ function insert() {
   const fill = () => {
     const f = (l) => !query || l.toLowerCase().includes(query.toLowerCase());
     const groups = ELEMENTS.map((g) => [g.group, g.items.filter((i) => f(i[1]) || f(g.group))]).filter((g) => g[1].length);
-    const blocks = BLOCKS.filter((b) => f(b[1])), own = (state.project.blocks || []).filter((b) => f(b.name)), linked = (state.project.components || []).filter((c) => f(c.name)), uses = C.copies(state.project);
+    const blocks = BLOCKS.filter((b) => f(b[1])), hits = query ? libraryHits(f) : 0;
     list.replaceChildren(
-      ...libraryList(f),
-      ...(linked.length ? [h('h3', {}, 'Linked'), h('div', { class: 'blist' }, linked.map((c) => h('div', { class: 'blk' }, h('button', { title: 'Every copy stays the same. Drag one onto the page.', onpointerdown: (e) => { if (e.button === 0) insertDrag(e, c.name, 'link', () => C.instance(state.project, c.id)); } }, icon('link', 16), h('span', { class: 'grow' }, c.name), h('small', {}, uses.get(c.id).length)), iconBtn('x', `Remove ${c.name}`, async () => { if (await confirmBox('Remove linked component', `“${c.name}” leaves this list. The copies stay on your pages, but no longer change together.`, 'Remove')) { st.commit(() => C.removeDef(state.project, c.id)); draw(); } }, { size: 13 }))))] : []),
-      ...(own.length ? [h('h3', {}, 'My blocks'), h('div', { class: 'blist' }, own.map((b) => h('div', { class: 'blk' }, h('button', { onpointerdown: (e) => { if (e.button === 0) insertDrag(e, b.name, 'package', () => clone(b.node)); } }, icon('package', 16), b.name), iconBtn('x', `Delete ${b.name}`, () => { st.commit(() => { state.project.blocks = state.project.blocks.filter((x) => x !== b); }); draw(); }, { size: 13 }))))] : []),
+      ...(query && hits ? [h('button', { class: 'lib-hits', onclick: () => { setLibraryQuery(query); st.emit('library'); } }, icon('component', 15), h('span', { class: 'grow' }, `${hits} more in your library`), icon('chevron-right', 14))] : []),
       ...groups.flatMap(([g, items]) => [h('h3', {}, g), h('div', { class: 'tiles' }, items.map(tile))]),
       ...(blocks.length ? [h('h3', {}, 'Ready-made sections'), h('div', { class: 'blist' }, blocks.map(([key, label]) => h('div', { class: 'blk' }, h('button', { onpointerdown: (e) => { if (e.button === 0) insertDrag(e, label, 'panels-top-left', () => make(key)); } }, icon('panels-top-left', 16), label))))] : []),
-      ...(!groups.length && !blocks.length && !own.length && !linked.length ? [h('p', { class: 'hint pad' }, `Nothing called “${query}”.`)] : []));
+      ...(!groups.length && !blocks.length && !hits ? [h('p', { class: 'hint pad' }, `Nothing called “${query}”.`)] : []));
   };
   fill();
   return [h('div', { class: 'ph' }, h('input', { class: 'in search', placeholder: 'Search elements', value: query, oninput: (e) => { query = e.target.value; fill(); } })), list];
@@ -101,7 +100,7 @@ export function pageMenu(at, p, go) {
   const pr = state.project, k = pr.pages.indexOf(p), stay = (x) => st.goPage(x.id);
   menu(at, [
     ['Open', () => go(p)], ['Page settings', () => { go(p); st.emit('settings'); }],
-    ['Duplicate', () => { let c; st.commit(() => { c = clone(p); c.id = Math.random().toString(36).slice(2, 9); delete c.board; c.name += ' copy'; pr.pages.splice(k + 1, 0, c); const kids = c.root.children; c.root = M.N('page', c.name, '', { styles: c.root.styles, fx: c.root.fx }); c.root.cls = ''; uniqueSlug(c); kids.forEach((x) => { M.adopt(pr, x); c.root.children.push(x); }); }); stay(c); }],
+    ['Duplicate', () => { let c; st.commit(() => { c = clone(p); c.id = Math.random().toString(36).slice(2, 9); delete c.board; c.name += ' copy'; pr.pages.splice(k + 1, 0, c); const kids = c.root.children; c.root = M.N('page', c.name, '', { styles: c.root.styles, fx: c.root.fx }); c.root.cls = ''; uniqueSlug(c); const ids = {}; kids.forEach((x) => { M.adopt(pr, x, { ids }); c.root.children.push(x); }); retarget(c.logic, ids); }); stay(c); }],
     k ? ['Make home page', () => st.commit(() => { if (state.project.notFound === p.id) delete state.project.notFound; const old = pr.pages[0]; pr.pages.splice(k, 1); pr.pages.unshift(p); if (old.slug === 'index' || !old.slug) old.slug = slug(old.name); })] : null,
     k && p.id !== pr.notFound ? ['Use as the 404 page', () => st.commit(() => { state.project.notFound = p.id; })] : null, p.id === pr.notFound ? ['Make it an ordinary page', () => st.commit(() => { delete state.project.notFound; })] : null,
     pr.pages.length > 1 ? '-' : null,

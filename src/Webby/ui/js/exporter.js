@@ -3,6 +3,7 @@ import { state } from './store.js';
 import { BASE_CSS, scrollbarCss, featureCss, themeCss, treeCss, renderHtml, describe, attrString, googleFontsUrl, linkedIds } from './generate.js';
 import { esc } from './util.js';
 import { fileName, langsOf, onlyOnce, isRtl, checkRedirects, forVercel, forNetlify, ownLink, liveHeaders } from './output.js';
+import { forSite } from './logic-nodes.js';
 import { shrinkSite } from './shrink.js';
 import { dataOf, publicConfig, widgetJs, hasWidgets, packageSite, findSecret, blogOf, widgetHosts } from './integrations.js';
 
@@ -38,8 +39,9 @@ export function buildSite({ preview = false } = {}) {
     const body = describe(p.root, env, null);
     if (p.guard && d.db && d.auth.on) body.attrs['data-guard'] = '';
     const inner = p.root.children.map((c) => renderHtml(c, env, 1, p.root)).join('');
+    const logic = forSite(p.logic, env); if (logic?.nodes.some((n) => n.t === 'move' && n.p.op === 'own')) env.features.add('click-anim'); if (logic) usedLibs.add('logic');
     env.sealed = env.features.has('live'); env.features.forEach((f) => allFeatures.add(f)); env.libs.forEach((l) => usedLibs.add(l));
-    return { p, lang, up, env, body, inner, js: pageJs(p), css: treeCss(p.root, { prefix: '../../' }) + (p.css?.trim() ? `\n/* Custom code */\n${p.css.trim()}\n` : '') };
+    return { p, lang, up, env, body, inner, logic, js: pageJs(p), css: treeCss(p.root, { prefix: '../../' }) + (p.css?.trim() ? `\n/* Custom code */\n${p.css.trim()}\n` : '') };
   });
   const runtime = allFeatures.size > 0 || usedLibs.has('lenis');
 
@@ -51,13 +53,14 @@ export function buildSite({ preview = false } = {}) {
   if (widgets) add('js/integrations.js', widgetJs(d));
   const has = (f) => files.some((x) => x.path === f);
 
-  for (const { p, lang, up, env, body, inner, js, css } of built) {
+  for (const { p, lang, up, env, body, inner, logic, js, css } of built) {
     const said = (lang && p.tr?.[lang]) || {}, desc = said.desc || p.desc, name = nameOf(p), title = said.title || p.title || (pr.pages[0] === p ? pr.name : `${p.name} | ${pr.name}`);
     if (css.trim() && !lang) add(`css/pages/${name}.css`, css);
     if (js.trim() && !lang) add(`js/pages/${name}.js`, js);
+    if (logic && !lang) add(`js/pages/${name}.logic.js`, logic.js);
     [p.image, pr.favicon].filter(Boolean).forEach((a) => assets.add(a));
     const abs = (x) => (pr.url ? `${pr.url}/${x}` : up + x), web = (code) => abs(at(p, code).replace(/(^|\/)index\.html$/, '$1')), again = pr.url && langs.length && !onlyOnce(pr, p), ext = pr.external;
-    const local = [...['anime', 'lottie', 'lenis'].filter((l) => env.libs.has(l)).map((l) => `js/vendor/${LIBS[l]}`), ...(env.features.size || pr.smooth ? ['js/webby.js'] : []), ...(env.libs.has('3d') ? ['js/vendor/webby-3d.js'] : []), ...(env.libs.has('data') ? ['js/data-config.js', ...(d.db === 'supabase' ? ['js/vendor/supabase.min.js'] : []), 'js/webby-data.js'] : []), ...(env.libs.has('writer') ? ['js/blog-text.js', 'js/webby-write.js'] : []), ...(widgets && !takesPasswords(p) ? ['js/integrations.js'] : []), ...(has('js/main.js') ? ['js/main.js'] : []), ...(js.trim() ? [`js/pages/${name}.js`] : [])];
+    const local = [...['anime', 'lottie', 'lenis'].filter((l) => env.libs.has(l)).map((l) => `js/vendor/${LIBS[l]}`), ...(env.features.size || pr.smooth ? ['js/webby.js'] : []), ...(env.libs.has('3d') ? ['js/vendor/webby-3d.js'] : []), ...(env.libs.has('data') ? ['js/data-config.js', ...(d.db === 'supabase' ? ['js/vendor/supabase.min.js'] : []), 'js/webby-data.js'] : []), ...(env.libs.has('writer') ? ['js/blog-text.js', 'js/webby-write.js'] : []), ...(widgets && !takesPasswords(p) ? ['js/integrations.js'] : []), ...(logic ? ['js/webby-logic.js', `js/pages/${name}.logic.js`] : []), ...(has('js/main.js') ? ['js/main.js'] : []), ...(js.trim() ? [`js/pages/${name}.js`] : [])];
     const head = [
       '<meta charset="utf-8">', env.sealed && `<meta http-equiv="Content-Security-Policy" content="frame-src 'self' ${[...new Set([...[...inner.matchAll(/<iframe[^>]*\ssrc="(https:\/\/[\w.:-]+)/g)].map((m) => m[1]), ...(widgets ? widgetHosts(d) : [])])].join(' ')}">`, '<meta name="viewport" content="width=device-width, initial-scale=1">', `<title>${esc(title)}</title>`,
       p.id === pr.notFound && '<meta name="robots" content="noindex">', desc && `<meta name="description" content="${esc(desc)}">`, `<meta property="og:title" content="${esc(title)}">`, desc && `<meta property="og:description" content="${esc(desc)}">`, p.image && `<meta property="og:image" content="${esc(abs(p.image))}">`,
@@ -82,7 +85,7 @@ export function buildSite({ preview = false } = {}) {
 
   files.forEach((f) => { for (const m of f.text.matchAll(/assets\/[^"'()\s<>\\]+/g)) { const a = state.assets.find((x) => x.path === m[0] || x.path === decodeURIComponent(m[0])); if (a) assets.add(a.path); } });
   [...assets].filter((a) => a.startsWith('assets/models/')).forEach((a) => { const dir = a.slice(0, a.lastIndexOf('/') + 1); state.assets.forEach((x) => { if (x.path.startsWith(dir)) assets.add(x.path); }); });
-  return { files, live: [...lives], assets: [...assets].filter((a) => a.startsWith('assets/')), runtime: [...(runtime ? [{ from: 'webby.js', to: 'js/webby.js' }] : []), ...(usedLibs.has('data') ? [{ from: 'webby-data.js', to: 'js/webby-data.js' }, ...(d.db === 'supabase' ? [{ from: 'supabase.min.js', to: 'js/vendor/supabase.min.js' }] : [])] : []), ...(usedLibs.has('writer') ? ['blog-text.js', 'webby-write.js'].map((f) => ({ from: f, to: `js/${f}` })) : []), ...[...usedLibs].filter((l) => LIBS[l]).map((l) => ({ from: LIBS[l], to: `js/vendor/${LIBS[l]}` }))] };
+  return { files, live: [...lives], assets: [...assets].filter((a) => a.startsWith('assets/')), runtime: [...(runtime ? [{ from: 'webby.js', to: 'js/webby.js' }] : []), ...(usedLibs.has('data') ? [{ from: 'webby-data.js', to: 'js/webby-data.js' }, ...(d.db === 'supabase' ? [{ from: 'supabase.min.js', to: 'js/vendor/supabase.min.js' }] : [])] : []), ...(usedLibs.has('logic') ? [{ from: 'webby-logic.js', to: 'js/webby-logic.js' }] : []), ...(usedLibs.has('writer') ? ['blog-text.js', 'webby-write.js'].map((f) => ({ from: f, to: `js/${f}` })) : []), ...[...usedLibs].filter((l) => LIBS[l]).map((l) => ({ from: LIBS[l], to: `js/vendor/${LIBS[l]}` }))] };
 }
 const takesPasswords = (p) => { let r = false; M.walk(p.root, (n) => { if (n.attrs.type === 'password' || n.fx.writer) r = true; }); return r; };
 export const pageFile = fileOf;

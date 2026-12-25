@@ -679,9 +679,20 @@
     el.prepend(bar); pick(0);
   };
 
+  // one of a group is the active one: a menu item, a page number, a choice
+  const pickOne = (t, name) => {
+    const group = t.closest('nav,[role=group],[role=tablist],ul,ol') || t.parentElement; if (!group) return;
+    group.querySelectorAll('[data-pick]').forEach((x) => { if (x.dataset.pick !== name) return; x.classList.toggle(name, x === t); if (x.matches('a')) x === t ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'); else x.setAttribute('aria-pressed', String(x === t)); });
+  };
   features.actions = (el) => {
     const list = opts(el, 'actions');
     if (!Array.isArray(list)) return;
+    const mine = list.find((a) => a.do === 'pick' && !a.target);
+    if (mine) {
+      const name = mine.value || 'is-active'; el.dataset.pick = name; if (el.classList.contains(name)) el.setAttribute(el.matches('a') ? 'aria-current' : 'aria-pressed', el.matches('a') ? 'page' : 'true');
+      // on a real site, the link to the page you're on starts out active
+      if (el.matches('a[href]') && !/^#/.test(el.getAttribute('href')) && new URL(el.href, location.href).pathname.replace(/index\.html$/, '') === location.pathname.replace(/index\.html$/, '') && !new URL(el.href, location.href).hash) requestAnimationFrame(() => pickOne(el, name));
+    }
     if (!el.matches('a,button,input')) {
       el.tabIndex = 0; el.setAttribute('role', 'button');
       el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === el) el.click(); });
@@ -690,7 +701,7 @@
       list.forEach((a) => {
         const t = a.target ? document.querySelector(a.target) : el;
         if (!t) return;
-        if (el.tagName === 'A') e.preventDefault();
+        if (el.tagName === 'A' && !(a.do === 'pick' && !/^(#.*)?$/.test(el.getAttribute('href') || ''))) e.preventDefault();
         const hidden = getComputedStyle(t).display === 'none';
         const show = () => { t.classList.remove('is-hidden'); t.classList.add('is-shown'); t.animate([{ opacity: 0 }, { opacity: 1 }], { duration: REDUCED ? 0 : 250 }); };
         const hide = () => { t.animate([{ opacity: 1 }, { opacity: 0 }], { duration: REDUCED ? 0 : 200 }).onfinish = () => { t.classList.remove('is-shown'); t.classList.add('is-hidden'); }; };
@@ -699,7 +710,8 @@
         else if (a.do === 'toggle') (hidden ? show : hide)();
         else if (a.do === 'play') playClick(t);
         else if (a.do === 'scroll') t.scrollIntoView({ behavior: 'smooth' });
-        else if (a.do === 'class') t.classList.toggle(a.value || 'is-active');
+        else if (a.do === 'class') { const on = t.classList.toggle(a.value || 'is-active'); if (t === el && el.matches('button')) el.setAttribute('aria-pressed', String(on)); }
+        else if (a.do === 'pick') pickOne(t, a.value || 'is-active');
       });
     });
   };

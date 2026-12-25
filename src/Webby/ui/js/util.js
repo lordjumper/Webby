@@ -80,7 +80,7 @@ export function expand(k, v) {
     const a = splitTop(v), st = a.find((x) => /^(solid|dashed|dotted|double)$/.test(x)), w = a.find((x) => /^[\d.]/.test(x));
     return { 'border-width': w || '1px', 'border-style': st || 'solid', 'border-color': a.find((x) => x !== st && x !== w) || 'currentColor' };
   }
-  if (k === 'background') return /gradient\(|url\(/.test(v) ? { 'background-image': v } : { 'background-color': v };
+  if (k === 'background') return /gradient\(|url\(/.test(v) ? { 'background-image': v } : { 'background-color': /^(none|0)$/i.test(v.trim()) ? 'transparent' : v };
   return { [k]: v };
 }
 export function collapse(styles) {

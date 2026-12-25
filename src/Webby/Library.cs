@@ -24,6 +24,21 @@ public static class Library
 
     public static JsonArray Save(string name, JsonObject item, IEnumerable<string> files, Func<string, string?> find)
     {
+        Write(name, item, files, find);
+        return List();
+    }
+
+    // new ones are written before the old ones they replace go to the Recycle Bin
+    public static JsonArray SaveMany(JsonArray items, IEnumerable<string> replace, Func<string, string?> find)
+    {
+        var old = replace.Select(Folder).ToList();
+        foreach (var x in items) Write(x!["name"]!.GetValue<string>(), x["item"]!.DeepClone().AsObject(), x["files"]!.AsArray().Select(f => f!.GetValue<string>()), find);
+        foreach (var dir in old.Where(Directory.Exists)) FileSystem.DeleteDirectory(dir, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+        return List();
+    }
+
+    private static void Write(string name, JsonObject item, IEnumerable<string> files, Func<string, string?> find)
+    {
         var id = Guid.NewGuid().ToString("N");
         var dir = Folder(id);
         Directory.CreateDirectory(dir);
@@ -45,7 +60,6 @@ public static class Library
             File.WriteAllText(Path.Combine(dir, "item.json"), item.ToJsonString());
         }
         catch { Directory.Delete(dir, true); throw; }
-        return List();
     }
 
     public static void CopyFolder(string from, string to)
@@ -100,12 +114,25 @@ public static class Library
 
     private static bool Same(string a, string b) => new FileInfo(a) is var x && new FileInfo(b) is var y && x.Exists && x.Length == y.Length && File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));
 
-    public static JsonArray Rename(string id, string name)
+    public static JsonArray Rename(string id, string name) { Change(id, "name", name); return List(); }
+
+    public static JsonArray Move(IEnumerable<string> ids, string group)
+    {
+        foreach (var id in ids.ToList()) Change(id, "group", group);
+        return List();
+    }
+
+    private static void Change(string id, string key, string value)
     {
         var file = Path.Combine(Folder(id), "item.json");
         var o = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
-        o["name"] = name;
+        o[key] = value;
         File.WriteAllText(file, o.ToJsonString());
+    }
+
+    public static JsonArray RemoveMany(IEnumerable<string> ids)
+    {
+        foreach (var dir in ids.Select(Folder).ToList()) if (Directory.Exists(dir)) FileSystem.DeleteDirectory(dir, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
         return List();
     }
 

@@ -19,6 +19,8 @@ import { historyDialog, translateDialog, publishDialog } from './screens.js';
 import { importDialog } from './importer.js';
 import { saveToLibrary } from './library.js';
 import { initBoard, showBoard, boardOpen, fit } from './board.js';
+import { initLogic, showLogic, logicOpen, logicKey, cancelPick, dropPick, showNode } from './logic.js';
+import { logicProblems } from './logic-nodes.js';
 import { iconBtn, menu, dialog, toast, toggle, row, closePopover, popoverOpen } from './controls.js';
 import * as tabs from './tabs.js';
 const { state } = st;
@@ -58,7 +60,7 @@ async function boot() {
   setTheme(info.dark); panels = { ...info.prefs?.panels };
   $('#app').hidden = false;
   await initCanvas($('#stage'));
-  initLeft($('#left'), $('#rail')); initInspector($('#right')); initTimeline($('#timeline')); initCode($('#code')); initBoard($('#board'));
+  initLeft($('#left'), $('#rail')); initInspector($('#right')); initTimeline($('#timeline')); initCode($('#code')); initBoard($('#board')); initLogic($('#logic')); st.on('logic', (on) => logic(on));
   st.on('allpages', () => board(true)); st.on('board', () => { layout(); top(); });
   ['save', 'view', 'zoom', 'doc', 'page', 'panels', 'timeline'].forEach((e) => st.on(e, topSoon));
   st.on('import', () => importDialog({ enter: null }).catch(fail)); st.on('panels', layout); st.on('settings', () => { st.select([]); tabTo('settings'); });
@@ -66,7 +68,7 @@ async function boot() {
   addEventListener('keydown', onKey);
   sizer($('#code'), '--code-h', 160); sizer($('#timeline'), '--tl-h', 130);
   panelSizer('left'); panelSizer('right'); drawPanels();
-  st.on('rail', (same) => setPanel('left', !(same && !panels.leftShut))); st.on('data', () => setPanel('left', true));
+  st.on('rail', (same) => setPanel('left', !(same && !panels.leftShut))); ['data', 'library'].forEach((e) => st.on(e, () => setPanel('left', true)));
   $('#stage').addEventListener('pointerdown', () => { if (keysPicked()) pickKeys([]); }, true);
   fileDrops();
   tabs.initTabs({ fail, home: start, flush: window.webbyFlush, open: (path) => call('project.open', { path }), enter: show, remember: (list) => { info.prefs = { ...info.prefs, tabs: list }; call('app.prefs', { prefs: info.prefs }).catch(() => {}); } }, info.prefs?.tabs);
@@ -77,7 +79,7 @@ window.webbyFlush = async () => { if (isEditing()) endEdit(); if (st.saveState !
 
 async function start() {
   if (state.project) { try { await tabs.leave(); } catch { return; } info = await call('app.info'); }
-  exitPreview(); showBoard(false); closeCode(); state.project = null; tabs.draw(); $('#app').classList.add('away');
+  exitPreview(); showBoard(false); dropPick(); showLogic(false); closeCode(); state.project = null; tabs.draw(); $('#app').classList.add('away');
   const el = $('#start'); el.hidden = false;
   const themes = [['system', 'monitor', 'Match Windows'], ['light', 'sun', 'Light'], ['dark', 'moon', 'Dark']];
   el.replaceChildren(h('div', { class: 'start-in' },
@@ -110,7 +112,7 @@ function create(t) {
 async function open(path) { const t = path && tabs.tabAt(path); if (t) return tabs.goTab(t); try { const r = await call('project.open', path ? { path } : {}); if (r) enter(r); } catch (e) { fail(e); } }
 function enter(res) { const t = tabs.tabAt(res.path); show(res, t?.view); }
 function show(res, view) {
-  exitPreview(); showBoard(false); closeCode();
+  exitPreview(); showBoard(false); dropPick(); showLogic(false); closeCode();
   $('#start').hidden = true; $('#app').classList.remove('away');
   st.load(res, view); tabs.entered(); showTab('design'); layout(); top();
 }
@@ -124,15 +126,16 @@ function top() {
     h('div', { class: 'tl' }, h('button', { class: 'brand', title: 'Menu', onclick: (e) => menu(e.currentTarget, [['Back to start', start, { icon: 'arrow-left' }], ['Save', () => st.saveNow().catch(() => {}), { icon: 'save', key: 'Ctrl S' }], ['Versions', () => historyDialog().catch(fail), { icon: 'history' }], ['Show project folder', () => call('shell.folder'), { icon: 'folder-open' }], ['Page and site settings', () => st.emit('settings'), { icon: 'settings-2' }], ['Keyboard shortcuts', shortcuts, { icon: 'keyboard' }], '-', ...[['system', 'Match Windows'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => [l, async () => { const r = await call('app.theme', { theme: k }); info.theme = k; setTheme(r.dark); }, { on: info.theme === k }])]) }, icon('menu', 17)),
       h('strong', { class: 'clip' }, state.project.name), state.project.pages.length > 1 ? h('span', { class: 'dimtext clip' }, st.page().name) : null, h('button', { class: `savemark ${st.saveState}`, title: save[1], 'aria-label': save[1], onclick: () => st.saveNow().catch(() => {}) }, icon(save[0], 14))),
     h('div', { class: 'tc2' }, h('div', { class: 'seg' }, Object.entries(BREAKPOINTS).map(([k, b]) => h('button', { class: state.bp === k ? 'on' : '', title: b.label, 'aria-label': b.label, onclick: () => { st.setBp(k); sizePreview(); } }, icon({ desktop: 'monitor', tablet: 'tablet', mobile: 'smartphone' }[k], 16)))),
-      previewing ? null : [state.project.dark?.on ? iconBtn(state.look ? 'sun' : 'moon', state.look ? 'Show the usual look' : 'Show the other look', () => st.setLook(state.look ? '' : 'other'), { on: !!state.look }) : null, langsOf(state.project).length ? h('button', { class: `zoom ${state.lang ? 'lit' : ''}`, title: 'Language you are editing', onclick: (e) => menu(e.currentTarget, [['', langName(state.project.lang || 'en')], ...langsOf(state.project).map((l) => [l.code, l.name])].map(([c, l]) => [l, () => st.setLang(c), { on: state.lang === c }]).concat(['-', ['Translate…', () => translateDialog(), { icon: 'languages' }]])) }, icon('languages', 14), (state.lang || state.project.lang || 'en').toUpperCase()) : null, iconBtn('layout-dashboard', 'See all pages (Ctrl Shift O)', () => board(), { on: boardOpen() }), iconBtn('undo-2', 'Undo', st.doUndo, { disabled: !st.canUndo() }), iconBtn('redo-2', 'Redo', st.doRedo, { disabled: !st.canRedo() }), boardOpen() ? null : h('button', { class: 'zoom', title: 'Zoom (Ctrl + wheel)', onclick: (e) => menu(e.currentTarget, [['Fit', () => setZoom(0)], ['50%', () => setZoom(0.5)], ['75%', () => setZoom(0.75)], ['100%', () => setZoom(1)], ['150%', () => setZoom(1.5)]]) }, `${Math.round(canvas.zoom * 100)}%`)]),
+      previewing ? null : [state.project.dark?.on ? iconBtn(state.look ? 'sun' : 'moon', state.look ? 'Show the usual look' : 'Show the other look', () => st.setLook(state.look ? '' : 'other'), { on: !!state.look }) : null, langsOf(state.project).length ? h('button', { class: `zoom ${state.lang ? 'lit' : ''}`, title: 'Language you are editing', onclick: (e) => menu(e.currentTarget, [['', langName(state.project.lang || 'en')], ...langsOf(state.project).map((l) => [l.code, l.name])].map(([c, l]) => [l, () => st.setLang(c), { on: state.lang === c }]).concat(['-', ['Translate…', () => translateDialog(), { icon: 'languages' }]])) }, icon('languages', 14), (state.lang || state.project.lang || 'en').toUpperCase()) : null, iconBtn('layout-dashboard', 'See all pages (Ctrl Shift O)', () => board(), { on: boardOpen() }), iconBtn('undo-2', 'Undo', st.doUndo, { disabled: !st.canUndo() }), iconBtn('redo-2', 'Redo', st.doRedo, { disabled: !st.canRedo() }), boardOpen() || logicOpen() ? null : h('button', { class: 'zoom', title: 'Zoom (Ctrl + wheel)', onclick: (e) => menu(e.currentTarget, [['Fit', () => setZoom(0)], ['50%', () => setZoom(0.5)], ['75%', () => setZoom(0.75)], ['100%', () => setZoom(1)], ['150%', () => setZoom(1.5)]]) }, `${Math.round(canvas.zoom * 100)}%`)]),
     h('div', { class: 'tr' }, previewing ? [h('button', { class: 'btn', onclick: () => call('preview.browser', { name: previewing.name }).catch(fail) }, icon('external-link', 15), 'Open in browser'), h('button', { class: 'btn', onclick: exitPreview }, 'Back to editing')]
-      : [boardOpen() ? h('button', { class: 'btn', onclick: () => board(false) }, 'Back to editing') : [iconBtn('panel-left', 'Left panel', () => setPanel('left', !!panels.leftShut), { on: !panels.leftShut }), iconBtn('panel-right', 'Right panel', () => setPanel('right', !!panels.rightShut), { on: !panels.rightShut }), iconBtn('square-dashed-kanban', 'Animation timeline', () => toggleTimeline(), { on: state.timeline.open }), iconBtn('code', 'Code', () => (codeOpen() ? closeCode() : openCode()), { on: codeOpen() })], h('button', { class: 'btn', title: 'Ctrl P', onclick: preview }, icon('play', 14), 'Preview')], h('button', { class: 'btn', title: 'Ctrl E', onclick: exportDialog }, 'Export'), h('button', { class: 'btn primary', title: 'Ctrl Shift P', onclick: publish }, 'Publish')));
+      : [boardOpen() || logicOpen() ? h('button', { class: 'btn', onclick: () => (logicOpen() ? logic(false) : board(false)) }, 'Back to editing') : [iconBtn('panel-left', 'Left panel', () => setPanel('left', !!panels.leftShut), { on: !panels.leftShut }), iconBtn('panel-right', 'Right panel', () => setPanel('right', !!panels.rightShut), { on: !panels.rightShut }), iconBtn('square-dashed-kanban', 'Animation timeline', () => toggleTimeline(), { on: state.timeline.open }), iconBtn('workflow', 'Logic: make the page react (Ctrl L)', () => logic(), { on: !!st.page().logic?.nodes.length }), iconBtn('code', 'Code', () => (codeOpen() ? closeCode() : openCode()), { on: codeOpen() })], h('button', { class: 'btn', title: 'Ctrl P', onclick: preview }, icon('play', 14), 'Preview')], h('button', { class: 'btn', title: 'Ctrl E', onclick: exportDialog }, 'Export'), h('button', { class: 'btn primary', title: 'Ctrl Shift P', onclick: publish }, 'Publish')));
 }
 
-function board(on = !boardOpen()) { if (isEditing()) endEdit(); if (previewing) exitPreview(); showBoard(on); if (!on) layout(); top(); }
+function logic(on = !logicOpen()) { if (isEditing()) endEdit(); if (previewing) exitPreview(); if (boardOpen()) showBoard(false); showLogic(on); if (!on) layout(); top(); }
+function board(on = !boardOpen()) { if (on) { dropPick(); showLogic(false); } if (isEditing()) endEdit(); if (previewing) exitPreview(); showBoard(on); if (!on) layout(); top(); }
 
 async function preview() {
-  if (boardOpen()) board(false);
+  dropPick(); if (boardOpen()) board(false);
   if (isEditing()) endEdit();
   try { previewing = await call('preview.write', buildSite({ preview: true })); } catch (e) { return fail(e); }
   const f = h('iframe', { title: 'Preview', src: `${previewing.url}${state.lang && !onlyOnce(state.project, st.page()) ? `${state.lang}/` : ''}${pageFile(st.page())}`, allow: 'autoplay; fullscreen' });
@@ -151,6 +154,7 @@ function checks() {
   checkRedirects(pr).bad.forEach((b) => w.push([`Redirect ${b.i + 1} is left out: ${b.why}`, set]));
   for (const l of langsOf(pr)) { const n = pr.pages.filter((p) => !onlyOnce(pr, p)).reduce((s, p) => s + phrases(p.root).filter((x) => !said(x, l.code)).length, 0); if (n) w.push([`${n} piece${n > 1 ? 's' : ''} of text not in ${l.name} yet`, () => translateDialog(l.code)]); }
   if (langsOf(pr).length && !pr.url) w.push(['Add your web address so search engines can match up the languages', set]);
+  for (const p of pr.pages) logicProblems(p, (id) => id && M.find(p.root, id)).forEach((b) => w.push([`Logic on ${p.name}: ${b.text}`, () => { if (st.page() !== p) st.goPage(p.id); logic(true); showNode(b.id); }]));
   for (const p of state.project.pages) M.walk(p.root, (n) => {
     if (n.hidden) return false;
     const go = () => { if (boardOpen()) board(false); if (st.page() !== p) st.goPage(p.id); st.select(n.id); tabTo('settings'); };
@@ -195,14 +199,14 @@ function done(r, web, saved) {
 function contextMenu(at) {
   const n = st.primary(), isRoot = n === st.root();
   menu(at, isRoot ? [['Paste', paste, { key: 'Ctrl V', off: !state.clipboard }], ['Page settings', () => st.emit('settings')]] : [
-    M.isText(n) ? ['Edit text', () => editText(n.id), { icon: 'pencil', key: 'Enter' }] : null, ['Animate', () => { tabTo('motion'); toggleTimeline(true); }, { icon: 'diamond' }], ['Edit code', () => openCode('html', 'element'), { icon: 'code' }], '-',
+    M.isText(n) ? ['Edit text', () => editText(n.id), { icon: 'pencil', key: 'Enter' }] : null, ['Animate', () => { tabTo('motion'); toggleTimeline(true); }, { icon: 'diamond' }], ['Logic', () => logic(true), { icon: 'workflow' }], ['Edit code', () => openCode('html', 'element'), { icon: 'code' }], '-',
     ['Copy', st.copy, { key: 'Ctrl C' }], ['Paste', paste, { key: 'Ctrl V', off: !state.clipboard }], ['Duplicate', st.duplicate, { key: 'Ctrl D' }], ['Copy style', st.copyStyle, { key: 'Ctrl Alt C' }], ['Paste style', st.pasteStyle, { key: 'Ctrl Alt V', off: !state.styleClip }], '-',
     ['Group', st.group, { key: 'Ctrl G' }], n.children?.length ? ['Ungroup', st.ungroup, { key: 'Ctrl Shift G' }] : null, ['Bring forward', () => st.arrange('up'), { key: ']' }], ['Send backward', () => st.arrange('down'), { key: '[' }], ['Select parent', selectParent, { key: 'Esc' }],
     ['Save to my library', saveToLibrary, { icon: 'component' }], ['Save as my block', saveBlock, { icon: 'package' }], ...(n.comp ? [['Put on every page', () => putEverywhere(n), { icon: 'files', off: state.project.pages.length < 2 }], ['Unlink this copy', () => st.commit(() => C.unlink(n)), { icon: 'unlink' }]] : [['Make linked component', linkIt, { icon: 'link' }]]), '-', ['Delete', st.remove, { danger: true, key: 'Del' }]]);
 }
 function linkIt() {
   const n = st.primary(), pr = state.project, i = h('input', { class: 'in', value: n.name }), many = pr.pages.length > 1;
-  dialog('Make a linked component', [h('label', { class: 'field' }, 'Name', i), h('p', { class: 'hint' }, 'Change one copy and every other copy changes with it. Find it at the top of Insert.')], [['Cancel', () => {}], ...[[many ? 'Just here' : 'Link it', false], ...(many ? [['Put on every page', true]] : [])].map(([label, all], k, l) => [label, () => {
+  dialog('Make a linked component', [h('label', { class: 'field' }, 'Name', i), h('p', { class: 'hint' }, 'Change one copy and every other copy changes with it. Find it in Library.')], [['Cancel', () => {}], ...[[many ? 'Just here' : 'Link it', false], ...(many ? [['Put on every page', true]] : [])].map(([label, all], k, l) => [label, () => {
     let k2 = 0; st.commit(() => { const d = C.link(pr, n, i.value.trim() || n.name); if (all) k2 = C.everywhere(pr, d.id, st.page(), topOf(n)); });
     toast(all ? `Linked, and added to ${k2} other page${k2 === 1 ? '' : 's'}.` : 'Linked. Copies of this now change together.');
   }, k === l.length - 1 ? 'primary' : ''])]); i.select();
@@ -211,10 +215,10 @@ const topOf = (n) => M.pathTo(st.root(), n.id)[1];
 function putEverywhere(n) { let k = 0; st.commit(() => { k = C.everywhere(state.project, n.comp, st.page(), topOf(n)); }); toast(k ? `Added to ${k} page${k === 1 ? '' : 's'}.` : 'Every page already has it.'); }
 function saveBlock() {
   const n = st.primary(), i = h('input', { class: 'in', value: n.name });
-  dialog('Save as my block', h('label', { class: 'field' }, 'Name', i, h('small', {}, 'Only in this project. Find it at the top of Insert.')), [['Cancel', () => {}], ['Save', () => { st.commit(() => { state.project.blocks.push({ id: Date.now(), name: i.value.trim() || n.name, node: C.plain(n) }); }); toast('Saved to My blocks.'); document.querySelector('#rail button').click(); }, 'primary']]); i.select();
+  dialog('Save as my block', h('label', { class: 'field' }, 'Name', i, h('small', {}, 'Only in this project. Find it in Library.')), [['Cancel', () => {}], ['Save', () => { st.commit(() => { state.project.blocks.push({ id: Date.now(), name: i.value.trim() || n.name, node: C.plain(n) }); }); toast('Saved to My blocks.'); st.emit('library'); }, 'primary']]); i.select();
 }
 const selectParent = () => { const p = M.parentOf(st.root(), st.primary().id); st.select(p && p !== st.root() ? p.id : []); };
-const SHORT = [['Next / previous project', 'Ctrl Tab / Ctrl Shift Tab'], ['Close this project', 'Ctrl W'], ['See all pages', 'Ctrl Shift O'], ['Select all keyframes, then all elements', 'Ctrl A'], ['Move selected keyframes', 'Left / Right, Shift for 10'], ['Hide or show side panels', 'Ctrl \\'], ['Undo / redo', 'Ctrl Z / Ctrl Y'], ['Copy, paste, duplicate', 'Ctrl C, V, D'], ['Copy / paste style', 'Ctrl Alt C / V'], ['Group / ungroup', 'Ctrl G / Ctrl Shift G'], ['Layer order', '[ and ]'], ['Edit text', 'Enter or double-click'], ['Select parent', 'Esc'], ['Nudge free layers', 'Arrow keys, Shift for 10'], ['Ignore snapping', 'Hold Alt while dragging'], ['Keep proportions', 'Hold Shift while resizing'], ['Timeline play', 'Space'], ['Previous / next frame', ', and .'], ['Preview', 'Ctrl P'], ['Export', 'Ctrl E'], ['Publish', 'Ctrl Shift P'], ['Zoom', 'Ctrl + wheel, Ctrl 0 to fit']];
+const SHORT = [['Next / previous project', 'Ctrl Tab / Ctrl Shift Tab'], ['Close this project', 'Ctrl W'], ['See all pages', 'Ctrl Shift O'], ['Logic', 'Ctrl L'], ['Select all keyframes, then all elements', 'Ctrl A'], ['Move selected keyframes', 'Left / Right, Shift for 10'], ['Hide or show side panels', 'Ctrl \\'], ['Undo / redo', 'Ctrl Z / Ctrl Y'], ['Copy, paste, duplicate', 'Ctrl C, V, D'], ['Copy / paste style', 'Ctrl Alt C / V'], ['Group / ungroup', 'Ctrl G / Ctrl Shift G'], ['Layer order', '[ and ]'], ['Edit text', 'Enter or double-click'], ['Select parent', 'Esc'], ['Nudge free layers', 'Arrow keys, Shift for 10'], ['Ignore snapping', 'Hold Alt while dragging'], ['Keep proportions', 'Hold Shift while resizing'], ['Timeline play', 'Space'], ['Previous / next frame', ', and .'], ['Preview', 'Ctrl P'], ['Export', 'Ctrl E'], ['Publish', 'Ctrl Shift P'], ['Zoom', 'Ctrl + wheel, Ctrl 0 to fit']];
 const shortcuts = () => dialog('Keyboard shortcuts', h('dl', { class: 'keys' }, SHORT.map(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])));
 
 function onKey(e) {
@@ -231,8 +235,11 @@ function onKey(e) {
   if (c && k === 'p') return does(() => (previewing ? exitPreview() : preview()));
   if (c && k === 'e') return does(exportDialog);
   if (previewing) { if (e.key === 'Escape') exitPreview(); return; }
+  if (e.key === 'Escape' && cancelPick()) return e.preventDefault();
   if (typing) return;
   if (c && e.shiftKey && k === 'o') return does(() => board());
+  if (c && k === 'l') return does(() => logic());
+  if (logicOpen() && !(c && (k === 'z' || k === 'y'))) { if (logicKey(k, c, e.shiftKey)) e.preventDefault(); return; }
   if (boardOpen() && !(c && (k === 'z' || k === 'y'))) { if (c && k === '0') return does(() => fit(true)); if (k === 'escape') return does(() => board(false)); return; }
   if (c && k === 'z') return does(e.shiftKey ? st.doRedo : st.doUndo);
   if (c && k === 'y') return does(st.doRedo);

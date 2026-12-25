@@ -4,7 +4,7 @@ import { EditorState, Compartment } from '@codemirror/state';
 import { indentWithTab } from '@codemirror/commands';
 import { html } from '@codemirror/lang-html';
 import { css } from '@codemirror/lang-css';
-import { javascript } from '@codemirror/lang-javascript';
+import { javascript, javascriptLanguage } from '@codemirror/lang-javascript';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 
@@ -18,6 +18,9 @@ const style = HighlightStyle.define([
   { tag: [t.bracket, t.punctuation, t.angleBracket], color: 'var(--ink-2)' },
 ]);
 const langs = { html: () => html(), css: () => css(), js: () => javascript() };
+
+// the syntax tree of some JavaScript, without running it
+export const parseJs = (code) => javascriptLanguage.parser.parse(code);
 
 export function createEditor(parent, onChange) {
   const lang = new Compartment(), ro = new Compartment();

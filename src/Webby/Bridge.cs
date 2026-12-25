@@ -146,6 +146,9 @@ public sealed class Bridge(MainWindow window) : IDisposable
                 return new { map = Library.Bring(a["files"]!.AsArray().Select(x => x!.GetValue<string>()), other, Project, Path.GetFileName(other)), assets = ListAssets() };
             case "library.list": return Library.List();
             case "library.save": return Library.Save(S("name")!, a["item"]!.DeepClone().AsObject(), a["files"]!.AsArray().Select(x => x!.GetValue<string>()), ProjectAsset);
+            case "library.saveMany": return Library.SaveMany(a["items"]!.AsArray(), a["replace"]!.AsArray().Select(x => x!.GetValue<string>()), ProjectAsset);
+            case "library.move": return Library.Move(a["ids"]!.AsArray().Select(x => x!.GetValue<string>()), S("group") ?? "");
+            case "library.removeMany": return Library.RemoveMany(a["ids"]!.AsArray().Select(x => x!.GetValue<string>()));
             case "library.use": return new { map = Library.Use(S("id")!, Project), assets = ListAssets() };
             case "library.rename": return Library.Rename(S("id")!, S("name")!);
             case "library.remove": return Library.Remove(S("id")!);

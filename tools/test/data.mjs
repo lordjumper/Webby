@@ -35,7 +35,7 @@ try {
   await a.ev(`st.commit(()=>{const d=state.project.data;d.tables=[{name:'guest_book',fields:[{name:'title',type:'text',required:true},{name:'link',type:'url'},{name:'secret',type:'text',hidden:true}],access:{read:'anyone',create:'user',update:'owner',delete:'owner'}}];d.auth={on:true,email:true,providers:['google'],issuer:'',signIn:state.project.pages[1].id,after:state.project.pages[2].id};d.widgets={plausible:'example.com'};state.project.pages[2].guard=true;});return 1`);
   await add('datalist', 'dataform', 'pay', 'sh-aurora', 'shape3d', 'kinetic'); await a.ev(`const E=await import('./js/elements.js');let n;M.walk(st.root(),x=>{if(x.fx.list)n=x});st.insert(E.make('remove'),n.children[0]);return 1`);
   await a.ev(`st.goPage(state.project.pages[1].id);return 1`); await add('signin'); await a.ev(`st.goPage(state.project.pages[2].id);return 1`); await add('members');
-  await a.ev(`st.goPage(state.project.pages[0].id);document.querySelectorAll('#rail button')[4].click();return 1`); await sleep(300); await a.shot('panel.png');
+  await a.ev(`st.goPage(state.project.pages[0].id);document.querySelector('#rail [aria-label=Data]').click();return 1`); await sleep(300); await a.shot('panel.png');
   for (const k of ['Record list', 'Save form', 'Pay button', 'Title']) { const e0 = a.errors.length; await a.ev(`let n;M.walk(st.root(),x=>{if(x.name===${J(k)})n=x});st.select(n.id);(await import('./js/inspector.js')).showTab('settings');return 1`); await sleep(60); ok(`settings for ${k}`, a.errors.length === e0 && await a.ev(`document.querySelector('#right').textContent.length>80`)); }
   await a.shot('inspector.png');
   await a.key('p', 'KeyP', 80, 2); await sleep(1500); await a.shot('preview.png'); await a.key('p', 'KeyP', 80, 2);

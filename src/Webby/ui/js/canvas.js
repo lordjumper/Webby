@@ -125,7 +125,10 @@ export function renderCss() {
 }
 function showPath() {
   doc.querySelectorAll('.is-shown').forEach((e) => e.classList.remove('is-shown'));
+  doc.querySelectorAll('details[data-peek]').forEach((e) => { e.open = false; delete e.dataset.peek; });
   state.sel.forEach((id) => M.pathTo(root(), id).forEach((n) => { if (n !== root()) elOf(n.id)?.classList.add('is-shown'); }));
+  // working on something inside a closed menu opens it
+  state.sel.forEach((id) => { for (let e = elOf(id)?.parentElement; e; e = e.parentElement) if (e.localName === 'details' && !e.open) { e.open = true; e.dataset.peek = ''; } });
 }
 
 export function setZoom(z) { userZoom = z; layout(); st.emit('zoom'); }

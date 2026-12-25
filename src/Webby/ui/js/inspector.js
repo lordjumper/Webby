@@ -243,7 +243,7 @@ function actions(n) {
   const all = [];
   M.walk(root(), (x) => { if (x !== root()) all.push([x.id, x.name + (x.html && M.isText(x) ? `: ${x.html.replace(/<[^>]+>/g, '').slice(0, 18)}` : '')]); });
   if (!n.actions?.length) return [h('p', { class: 'hint' }, 'Show, hide, scroll to or animate any element with a click.')];
-  return n.actions.map((a, i) => h('div', { class: 'actrow' }, select({ value: a.do, options: [['toggle', 'Show or hide'], ['show', 'Show'], ['hide', 'Hide'], ['play', 'Play click animation'], ['scroll', 'Scroll to'], ['class', 'Toggle a class']], set: (v) => st.edit((x) => { x.actions[i].do = v; }) }), select({ value: a.target, ph: 'This element', options: all, set: (v) => st.edit((x) => { x.actions[i].target = v; }) }), a.do === 'class' ? text({ value: a.value, ph: 'is-active', set: (v) => st.edit((x) => { x.actions[i].value = v; }) }) : null, iconBtn('x', 'Remove action', () => st.edit((x) => { x.actions.splice(i, 1); }), { size: 13 })));
+  return n.actions.map((a, i) => h('div', { class: 'actrow' }, select({ value: a.do, options: [['toggle', 'Show or hide'], ['show', 'Show'], ['hide', 'Hide'], ['play', 'Play click animation'], ['scroll', 'Scroll to'], ['class', 'Toggle a class'], ['pick', 'Make it the active one']], set: (v) => st.edit((x) => { x.actions[i].do = v; }) }), select({ value: a.target, ph: 'This element', options: all, set: (v) => st.edit((x) => { x.actions[i].target = v; }) }), a.do === 'class' || a.do === 'pick' ? text({ value: a.value, ph: 'is-active', set: (v) => st.edit((x) => { x.actions[i].value = v; }) }) : null, iconBtn('x', 'Remove action', () => st.edit((x) => { x.actions.splice(i, 1); }), { size: 13 })));
 }
 const K = (...a) => a.map(([t, v, e]) => ({ t, v, ...(e ? { e } : {}) }));
 const PRESETS = [

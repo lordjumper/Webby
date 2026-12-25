@@ -47,6 +47,7 @@ try {
 
   await create('two'); await a.ev(`const w=${J(join(T, 'other', 'dot.svg'))};return 1`); mkdirSync(join(T, 'other')); writeFileSync(join(T, 'other', 'dot.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
   await a.ev(`const r=await host.call('assets.importPaths',{paths:[${J(join(T, 'other', 'dot.svg'))}]});state.assets=r.assets;return 1`); await sleep(300);
+  ok('saved components stay out of Insert', await a.ev(`![...document.querySelectorAll('.blk button')].some(x=>x.textContent==='Hero <b>')`)); await click('Library', '#rail button');
   const tile = await a.ev(`const e=[...document.querySelectorAll('.blk button')].find(x=>x.textContent==='Hero <b>');if(!e)return null;const r=e.getBoundingClientRect();return [r.left+20,r.top+10]`); ok('it is listed in another project', !!tile);
   const mid = await a.ev(`const r=cv.elOf(st.root().children[0].id).getBoundingClientRect(),o=document.querySelector('.overlay').getBoundingClientRect(),z=cv.canvas.zoom;return [o.left+(r.left+r.width/2)*z,o.top+(r.bottom-6)*z]`);
   await a.drag(...tile, ...mid); await sleep(500); await a.shot('library.png');
@@ -57,6 +58,14 @@ try {
   const no = async (c) => { try { await a.ev(c); return false; } catch { return true; } };
   ok('made-up component ids are refused', await no(`await host.call('library.remove',{id:'..\\\\..'})`) && await no(`await host.call('library.use',{id:'../x'})`));
   await a.ev(`await host.call('library.save',{name:'x',item:{node:{}},files:['../../data/settings.json','assets/../../../data/settings.json','C:/Windows/win.ini']});return 1`); ok('files outside the project are never copied in', !readdirSync(home, { recursive: true }).some((f) => /settings\.json|win\.ini/.test(f)));
+  // every linked component at once
+  await create('three'); await a.ev(`const C=await import('./js/components.js');st.commit(()=>{state.project.pages.forEach((p,k)=>{for(const x of ['A','B']){const n=M.N('box',x+k,'padding:20px',{children:[M.N('text','T','',{html:x})]});M.adopt(state.project,n);p.root.children.push(n);C.link(state.project,n,x+k)}})});return 1`); await sleep(200);
+  ok('linked ones are filed by page', await a.ev(`[...document.querySelectorAll('.lib-f')].map(x=>x.innerText.replace(/\\s+/g,' ').trim()).join('|')==='Home 2|Two 2'`), await a.ev(`document.querySelector('#left').innerText`));
+  await click('Save all to my library'); await sleep(200); await a.shot('save-all.png'); await click('Save', '.dialog footer button'); await sleep(500);
+  const lib = () => a.ev(`(await host.call('library.list')).filter(x=>/^[AB][01]$/.test(x.name)).map(x=>x.name+':'+x.group).sort().join()`); ok('one button saves them all, in folders', await lib() === 'A0:Home,A1:Two,B0:Home,B1:Two', await lib());
+  await click('Save all to my library'); ok('ones already saved are left alone', /0 of 4 chosen/.test(await a.ev(`document.querySelector('.dialog').innerText`))); await click('All', '.dialog button'); await click('Save', '.dialog footer button'); await sleep(900); ok('or replaced, never doubled', await lib() === 'A0:Home,A1:Two,B0:Home,B1:Two', await lib());
+  await a.ev(`const l=(await host.call('library.list')).filter(x=>x.group==='Two');await host.call('library.move',{ids:l.map(x=>x.id),group:'Mine'});return 1`); ok('a folder can be renamed', /A1:Mine/.test(await lib())); await a.ev(`const l=(await host.call('library.list')).filter(x=>x.group==='Mine');await host.call('library.removeMany',{ids:l.map(x=>x.id)});return 1`); ok('and deleted', await lib() === 'A0:Home,B0:Home', await lib());
+  const over = await a.ev(`const e=[...document.querySelectorAll('.blk')].find(x=>/^A0/.test(x.innerText));e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return [r.left+40,r.top+10]`); await a.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: over[0], y: over[1] }); await sleep(900); ok('resting on one shows a picture of it', await a.ev(`document.querySelector('.peek iframe')?.contentDocument.body.innerText.trim()==='A'&&(r=>r.top>=0&&r.bottom<=document.querySelector('.peek iframe').contentWindow.innerHeight)(document.querySelector('.peek iframe').contentDocument.body.firstElementChild.getBoundingClientRect())`)); await a.shot('peek.png');
   ok('no errors in the editor', !a.errors.length, a.errors);
 } catch (e) { bad++; console.log('FAIL', e.message.slice(0, 600)); try { await a.shot('error.png'); } catch { } }
 console.log(`${good} passed, ${bad} failed`); kill.forEach((k) => k.kill()); await a.close(); process.exit(bad ? 1 : 0);
