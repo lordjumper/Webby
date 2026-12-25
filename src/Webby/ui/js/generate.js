@@ -288,7 +288,7 @@ export function describe(node, env, parent) {
   }
   if (node.live) {
     const a = liveAttrs(node.live); env.lives?.add(node.live.dir); env.features.add('live');
-    Object.assign(attrs, a, { src: env.asset(a.src.split('?')[0]) + `?${a.src.split('?')[1]}`, 'data-live': JSON.stringify({ pages: Object.fromEntries(env.project.pages.filter((p) => p.from).map((p) => [p.from, env.href(`page:${p.id}`)])), out: node.live.out || [], ...(Object.keys(node.live.links || {}).length ? { links: Object.fromEntries(Object.entries(node.live.links).map(([k, v]) => [k, /^page:/.test(v) ? env.href(v) : /^https?:\/\//i.test(v) ? v : '']).filter((x) => x[1])) } : {}), ...(node.live.only ? { follow: 1 } : {}) }) });
+    Object.assign(attrs, a, { src: env.asset(a.src.split('?')[0]) + `?${a.src.split('?')[1]}`, 'data-live': JSON.stringify({ pages: Object.fromEntries(env.project.pages.filter((p) => p.from).map((p) => [p.from, env.href(`page:${p.id}`)])), out: node.live.out || [], ...(Object.keys(node.live.links || {}).length ? { links: Object.fromEntries(Object.entries(node.live.links).map(([k, v]) => [k, /^page:/.test(v) ? env.href(v) : /^https?:\/\//i.test(v) ? v : '']).filter((x) => x[1])) } : {}), ...(node.live.only ? { follow: 1 } : {}), ...(node.live.flip && env.project.dark?.on ? { flip: node.live.flip, auto: env.project.dark.auto !== false } : {}) }) });
   }
   if (attrs.href && tag !== 'a') tag = 'a';
   if (tag === 'a' && attrs.target === '_blank' && !attrs.rel) attrs.rel = 'noopener';

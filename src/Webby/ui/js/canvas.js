@@ -117,6 +117,7 @@ export function renderCss() {
   if (!state.project) return;
   const set = (id, css) => { const s = $(id, doc); if (s.textContent !== css) s.textContent = css; };
   set('#w-theme', themeCss(state.project, PROJECT_URL, state.look || 'base'));
+  const dk = state.project.dark; if (dk?.on) doc.documentElement.dataset.look = state.look === 'other' ? (dk.base === 'dark' ? 'light' : 'dark') : dk.base; else delete doc.documentElement.dataset.look;
   set('#w-page', treeCss(root(), { prefix: PROJECT_URL, anims: false, includeHidden: true, forceState: state.st ? { id: st.primary().id, state: state.st } : null }));
   set('#w-custom', `${state.project.css}\n${st.page().css}`.replace(/url\((["']?)assets\//g, `url($1${PROJECT_URL}assets/`));
   const f = googleFontsUrl(state.project);

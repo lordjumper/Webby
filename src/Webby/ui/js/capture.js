@@ -451,6 +451,37 @@ globalThis.webbyCapture = (() => {
     for (const s of root.adoptedStyleSheets || []) out.push({ css: rules(s) || '', base: document.baseURI, media: '' });
     return out;
   }
+  // a site's own light and dark button: pressed to see what the other version looks like
+  const SWITCH = /theme|dark|light(?!box|ning|weight)|colou?r-?(mode|scheme)|appearance|night|\bsun\b|\bmoon\b/i, seenAs = (el) => ['class', 'style', ...[...el.attributes].map((a) => a.name).filter((k) => /^data-(?!lk|imp)/.test(k))].map((k) => [k, el.getAttribute(k) ?? '']);
+  const backAt = () => { for (const el of document.elementsFromPoint(W() / 2, V() / 2).concat(document.body, document.documentElement)) { const m = /[\d.]+/g, c = cs(el).backgroundColor.match(m); if (c && +(c[3] ?? 1) > 0.5 && /^rgb/.test(cs(el).backgroundColor)) return (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]) / 255; } return 1; };
+  const paints = (list) => list.map((el) => { const s = cs(el); return s.color + s.backgroundColor + s.borderTopColor; }), fire = (el) => { for (const [C, t] of [[PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup']]) el.dispatchEvent(new C(t, { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' })); if (el.click) el.click(); else el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); };
+  const spot = (el) => { const p = []; for (let x = el; x && x !== document.documentElement; x = x.parentElement) p.unshift(x === document.body ? 'body' : `${CSS.escape(x.localName)}:nth-of-type(${[...x.parentElement.children].filter((c) => c.localName === x.localName).indexOf(x) + 1})`); return p.join(' > '); };
+  async function findSwitch() {
+    const about = (el) => [el, ...el.querySelectorAll('svg, use, img, i')].flatMap((x) => [x.id, ...(x.getAttribute('class') || '').split(/\s+/).filter((k) => !/[:[]|^(text|bg|font|border|from|to|via|fill|stroke|shadow)-/.test(k)), ...['aria-label', 'title', 'name', 'href', 'src'].map((k) => x.getAttribute(k)?.slice(-60)), ...Object.keys(x.dataset || {})]).filter(Boolean).join(' ');
+    const root = document.documentElement; let hint = /\b(dark|light)\b/i.test(root.className + document.body.className) || /theme|mode|scheme/i.test([...root.attributes, ...document.body.attributes].map((a) => a.name).join(' ')); try { hint ||= Object.keys(localStorage).some((k) => /theme|color-?mode|scheme|dark/i.test(k)); } catch { }
+    const near = all('button, [role=button], [role=switch], input[type=checkbox], a, summary').filter((el) => !gone.has(el) && !(el.localName === 'a' && !/^(#|javascript:|$)/.test(el.getAttribute('href') || '')) && (el.type !== 'submit' || !el.form) && (el.offsetWidth || el.localName === 'input'));
+    // many sites use a clickable box in place of a real button
+    const boxes = all('div, span, li, label, svg').filter((el) => cs(el).cursor === 'pointer' && cs(el.parentElement).cursor !== 'pointer' && !el.closest('a, button, summary') && !el.querySelector('a, button, input') && !gone.has(el) && (el.localName === 'svg' || el.querySelector('svg, img, i') || SWITCH.test(text(el))) && text(el).length < 24), seenBox = boxes.filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.width < 200 && r.height < 90; }); near.push(...seenBox);
+    const named = near.filter((el) => SWITCH.test(about(el)) || (text(el).length < 24 && /^(toggle )?(dark|light|theme)\b/i.test(text(el)))), plain = hint ? near.filter((el) => !named.includes(el) && !text(el) && el.querySelector('svg, img, i') && el.getBoundingClientRect().top < 160 && !/menu|search|cart|close|nav/i.test(about(el))) : [];
+    const some = all('body, body *').filter((el) => el.offsetWidth).slice(0, 500), before = paints(some), at = location.href, off = (p) => p.filter((v, i) => v !== before[i]).length / p.length;
+    for (const el of [...named, ...plain].slice(0, 6)) {
+      const dark = backAt() < 0.4, press = async (want) => {
+        const open = new Set(all('[role=menuitem], [role=menuitemradio], [role=option], [role=menu] button')); fire(el); await sleep(900); if ((off(paints(some)) > 0.15) === want) return true;
+        const it = all('[role=menuitem], [role=menuitemradio], [role=option], [role=menu] button').find((x) => !open.has(x) && (dark === want ? /^light/i : /^dark/i).test(text(x))); if (it) { fire(it); await sleep(900); } return (off(paints(some)) > 0.15) === want;
+      };
+      if (await press(true)) { if (location.href !== at) return null; const look = backAt(); let back = false; for (let i = 0; i < 3 && !back; i++) back = await press(false); const icon = (x) => (x.localName === 'svg' ? x : x.querySelector('svg'))?.outerHTML.replace(/ style="[^"]*"/g, ''), mine = icon(el); return back ? { el, press, dark, light: look, twins: mine ? [...all('button, [role=button], [role=switch]'), ...boxes].filter((x) => x !== el && !x.contains(el) && icon(x) === mine) : [] } : null; }
+      if (location.href !== at) return null;
+      dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    }
+    return null;
+  }
+  async function otherSide(sw, tags) {
+    const [root, body] = [document.documentElement, document.body], was = [seenAs(root), seenAs(body)], base = cs(body).backgroundColor; if (!await sw.press(true)) return null;
+    const now = [seenAs(root), seenAs(body)], els = {}, svg = {}, lost = [], COLOURS = /(color|background|fill|stroke|border|shadow|filter|--[\w-]+)[^;]*/g, only = (v) => (v.match(COLOURS) || []).join();
+    for (const t of tags) { if (!t.el.isConnected) { if (t.svg && t.inside) lost.push(t.n); continue; } const d = {}; for (const [k, v] of seenAs(t.el)) { const old = t.was.find((x) => x[0] === k)?.[1] ?? ''; if (v !== old && (k !== 'style' || only(v) !== only(old))) d[k] = v; } if (Object.keys(d).length) els[t.n] = d; if (t.svg) { const v = drawing(t.el); if (v !== t.svg) svg[t.n] = v; } }
+    const known = new Set(tags.map((t) => t.el)), clear = (c) => /rgba\(0, 0, 0, 0\)|transparent/.test(c), bg = cs(body).backgroundColor, own = (l) => Object.fromEntries(l.filter(([k]) => k !== 'style'));
+    return { base: sw.dark ? 'dark' : 'light', at: spot(sw.el), root: Object.fromEntries(now[0]), body: Object.fromEntries(now[1]), a: own(was[0]), b: own(now[0]), a2: own(was[1]), b2: own(now[1]), els, svg, lost, icons: [...(sw.el.localName === 'svg' ? sw.el.parentElement : sw.el).querySelectorAll('svg')].filter((x) => !known.has(x)).map(drawing).slice(0, 2), sheets: sheetsOf(document), back: clear(bg) ? (clear(cs(root).backgroundColor) ? '' : cs(root).backgroundColor) : bg, from: base };
+  }
   async function snapshot(shotUrls) {
     pics = shotUrls; quiet.remove(); cookies();
     document.querySelectorAll('[data-imp-only]').forEach((x) => x.removeAttribute('data-imp-only'));
@@ -459,19 +490,23 @@ globalThis.webbyCapture = (() => {
     await Promise.all([...files].slice(0, 12).map(async (f) => { try { const r = await Promise.race([fetch(f), sleep(4000)]); if (r?.ok) sprites.set(f, new DOMParser().parseFromString(await r.text(), 'image/svg+xml')); } catch { } }));
     // tabs and toggles are written before or after what they control, so find the pairs first
     all('[role=tab], [aria-expanded], [data-bs-toggle=collapse], [data-toggle=collapse], .w-nav-button, .w-dropdown-toggle, .navbar-toggler').forEach((b) => { const t = target(b); if (t) mark(t); });
+    let sw = null; const tags = []; if (scenes.length < 3) try { sw = await findSwitch(); } catch { } scroller().scrollTo({ top: 0, behavior: 'instant' });
+    if (sw) { all('body *').slice(0, 6000).forEach((el, n) => { el.setAttribute('data-lk', n); tags.push({ el, n, was: seenAs(el), svg: el.localName === 'svg' ? drawing(el) : '', inside: [sw.el, ...sw.twins].some((x) => x.contains(el)) }); }); (sw.el.localName === 'input' ? sw.el.closest('label') || sw.el.parentElement : sw.el).setAttribute('data-lk-switch', ''); sw.twins.forEach((x) => x.setAttribute('data-lk-switch', '')); }
     const body = document.body, staging = scenes.length > 2 && scenes.every((q) => q.bits) ? writeScenes() : null, inner = staging ? staging.html : [...body.childNodes].map((x) => write(x)).join('');
     const top = (el) => { const a = {}; for (const x of el.attributes) if (!DROP.test(x.name)) a[x.name] = x.value; if (a.style) { const c = document.createElement('i'); c.setAttribute('style', a.style); ['overflow', 'overflow-x', 'overflow-y', 'height', 'position', 'top', 'width', 'opacity', 'visibility', 'touch-action', 'padding-right'].forEach((k) => c.style.removeProperty(k)); a.style = c.getAttribute('style') || ''; } return attrs(a); };
     const sheets = sheetsOf(document); for (const [root, id] of roots) sheets.push(...sheetsOf(root).map((s) => ({ ...s, scope: id })));
     if (staging) sheets.push({ css: staging.css, base: document.baseURI, media: '' });
     const b = cs(body), h = cs(document.documentElement), clear = (c) => /rgba\(0, 0, 0, 0\)|transparent/.test(c), words = text(body);
     const smooth = !!(globalThis.lenis || document.querySelector('html.lenis, [data-lenis], [data-scroll-container], #smooth-wrapper') || /\blenis\b/.test(document.documentElement.className));
-    return JSON.stringify({
+    const page = {
       alive: scenes.length > 2 || (!!layer && !(layer.flat && layer.back)), layer: layer && scenes.length < 3 ? { back: layer.back, z: layer.z, h: layer.h } : null,
       url: location.href, title: document.title, data, sheets, smooth, cursor: found.cursor || null,
       back: clear(b.backgroundColor) ? (clear(h.backgroundColor) ? '' : h.backgroundColor) : b.backgroundColor, ink: b.color,
       blocked: words.length < 1500 && /just a moment|verify (that )?you are (a )?human|checking your browser|attention required|access denied|are you a robot|enable javascript and cookies|unusual traffic|pardon our interruption/i.test(`${document.title} ${words}`),
       html: `<!DOCTYPE html><html${top(document.documentElement)}><head><title>${E(document.title)}</title>${[...document.querySelectorAll('meta[name=description i], base[href]')].map((x) => x.outerHTML).join('')}</head><body${top(body)}>${inner}</body></html>`,
-    });
+    };
+    if (sw) try { page.look = await otherSide(sw, tags); } catch { }
+    return JSON.stringify(page);
   }
   return { settle, prepare, frame, plan, scene, snapshot };
 })();

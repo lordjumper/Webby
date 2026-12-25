@@ -222,12 +222,26 @@ export function cleanSvg(svg, doc, cascade) {
 const words = (s) => { const t = s.replace(/[-_]+/g, ' ').trim(); return t ? t[0].toUpperCase() + t.slice(1).toLowerCase() : ''; };
 const NAMES = { header: 'Header', footer: 'Footer', nav: 'Navigation', main: 'Main', ul: 'List', ol: 'List', li: 'List item', form: 'Form', figure: 'Figure', table: 'Table', tr: 'Row', td: 'Cell', th: 'Cell', a: 'Link', button: 'Button', article: 'Article', aside: 'Aside', hr: 'Line', section: 'Section' };
 
-export async function convert({ url, doc, get, pageFor, sheets }) {
+// one value that differs between a site's light and dark versions becomes a theme colour with both
+const SHADE = /(#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|oklch|oklab|lab|lch|hwb)a?\([^()]*\)|\b(?:transparent|white|black)\b)/gi;
+export class Pairs {
+  constructor() { this.list = []; this.keys = new Map(); }
+  of(a, b) { const k = `${a}|${b}`; if (!this.keys.has(k)) { this.keys.set(k, this.list.length); this.list.push({ a, b, uses: 0 }); } const i = this.keys.get(k); this.list[i].uses++; return `var(--lk${i})`; }
+  join(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string') return null; if (a === b) return a;
+    const x = a.split(SHADE), y = b.split(SHADE); if (x.length !== y.length || x.length < 2) return null;
+    for (let i = 0; i < x.length; i += 2) if (x[i] !== y[i]) return null;
+    return x.map((v, i) => (i % 2 && v !== y[i] ? (CSS.supports('color', v) && CSS.supports('color', y[i]) ? this.of(v, y[i]) : v) : v)).join('');
+  }
+}
+const INHERITS = /^(color|font|line-height|letter|text-(align|transform|indent|shadow)|visibility|cursor|fill|stroke|white-space|list-style)/;
+
+export async function convert({ url, doc, get, pageFor, sheets, look, pairs }) {
   const title = doc.title || '';
   if (rtl !== (doc.documentElement.dir === 'rtl')) { rtl = !rtl; longhands.clear(); }
   const base = baseOf(doc, url), css = await styles(doc, base, get, sheets), frame = await sealed();
   try {
-    const inner = frame.contentDocument, sheet = (t) => { const s = inner.createElement('style'); s.textContent = t; inner.head.append(s); };
+    const inner = frame.contentDocument, sheet = (t) => { const s = inner.createElement('style'); s.textContent = t; inner.head.append(s); return s; };
     doc.querySelectorAll(DROP).forEach((x) => x.remove());
     for (const x of [doc.documentElement, doc.body, ...doc.body.querySelectorAll('*')]) [...x.attributes].forEach((a) => { if (/^on|^autofocus$/i.test(a.name)) x.removeAttribute(a.name); else if (['src', 'srcset', 'href', 'poster', 'data', 'action', 'xlink:href'].includes(a.name) && !(x.namespaceURI?.endsWith('svg') && a.value.startsWith('#'))) { x.setAttribute(`imp-${a.name.replace(':', '-')}`, a.value); x.removeAttribute(a.name); } });
     const put = (to, from) => [...from.attributes].forEach((a) => { try { to.setAttribute(a.name, a.value); } catch { } });
@@ -235,7 +249,15 @@ export async function convert({ url, doc, get, pageFor, sheets }) {
     inner.body.append(...[...doc.body.childNodes].map((n) => inner.importNode(n, true)));
     // sheet 0 = browser defaults, sheet 1 = site
     // a running transition would report the colour it starts from
-    sheet(BROWSER); sheet(css); sheet('*, *::before, *::after { transition: none !important; animation: none !important; }');
+    sheet(BROWSER); const main = sheet(css); sheet('*, *::before, *::after { transition: none !important; animation: none !important; }');
+    let cb = null; const tagged = (n) => inner.body.querySelector(`[data-lk="${+n}"]`), NAME = /^(class|style|data-[\w-]+)$/;
+    if (look) {
+      const undo = [], turnTo = (el, set) => { if (el) for (const [k, v] of Object.entries(set || {})) if (NAME.test(k)) { const old = el.getAttribute(k); undo.push(() => (old === null ? el.removeAttribute(k) : el.setAttribute(k, old))); el.setAttribute(k, String(v)); } };
+      turnTo(inner.documentElement, look.root); turnTo(inner.body, look.body); for (const [n, set] of Object.entries(look.els || {})) turnTo(tagged(n), set);
+      const own = look.sheets && JSON.stringify(look.sheets) !== JSON.stringify(sheets) ? await styles(doc, base, get, look.sheets) : css; if (own !== css) main.textContent = own;
+      cb = new Cascade(frame); cb.collect(); undo.reverse().forEach((f) => f()); if (own !== css) main.textContent = css;
+    }
+    const raw = new Map(), remake = new Map(), other = look?.base === 'dark' ? 'light' : 'dark';
     const c = new Cascade(frame); c.collect();
     const files = new Set(), used = new Set(), A = (el, k) => el.getAttribute(`imp-${k}`) || '';
     const link = (v) => { v = v.trim(); if (!v) return ''; if (/^(mailto|tel):[^\s"<>]+$/i.test(v)) return v; if (v.startsWith('#')) return /^#[\w-]*$/.test(v) ? v : ''; const u = absolute(v, base); if (!u) return ''; const p = pageFor(u); if (p) return clean(u) === clean(url) && new URL(u).hash ? new URL(u).hash : `page:${p}`; return u.startsWith('https://files.invalid') ? '' : u; };
@@ -244,53 +266,54 @@ export async function convert({ url, doc, get, pageFor, sheets }) {
     const note = (m) => { for (const v of Object.values(m)) for (const x of String(v).matchAll(/url\("(https?:[^"]+)"\)/g)) files.add(x[1]); (m['animation-name'] || m.animation || '').split(/[\s,]+/).forEach((x) => c.frames.has(x) && used.add(x)); return m; };
     const drop0 = (m) => { for (const k of ['margin-top', 'margin-right', 'margin-bottom', 'margin-left']) if (/^0(px)?$/.test(m[k] || '')) delete m[k]; const sized = ['width', 'height', 'max-width', 'min-width', 'min-height', 'max-height', 'flex-basis', 'flex'].some((k) => m[k]), pads = Object.keys(m).some((k) => /^(padding|border)/.test(k)); if (m['box-sizing'] === 'border-box' || !sized || !pads) delete m['box-sizing']; if (m.display === 'inline' && m.position !== undefined && (m.left || m.right || !/absolute|fixed/.test(m.position))) delete m.display; return m; };
     // sizes Webby can't work out from the styles are taken from what the browser showed
-    const sized = (el, d) => {
+    const sized = (el, d, turned) => {
       const [px, up, line, weight] = (el.getAttribute('data-imp-font') || '').split(' ').map(Number); if (!px || !up) return;
       const v = d['font-size'] || 'inherit', m = /^([\d.]+)(em|%)$/.exec(v), was = m ? m[1] * up * (m[2] === '%' ? 0.01 : 1) : /^(inherit|unset)$/.test(v) || /var\(/.test(v) ? up : 0;
       if (!was || Math.abs(was - px) <= 1) return;
       const r = (n) => Math.round(n * 100) / 100;
       d['font-size'] = px > 32 ? `clamp(${r(px * 0.6)}px, ${r(px / 14.4)}vw, ${r(px)}px)` : `${r(px)}px`;
-      if (line) d['line-height'] = String(r(line / px)); if (weight) d['font-weight'] = String(weight);
+      if (line) d['line-height'] = String(r(line / px)); if (weight && !turned) d['font-weight'] = String(weight);
     };
-    const looks = (el) => {
-      const d = { ...c.of(el) }, out = {}, force = ['show', 'reveal', 'scroll'].some((k) => el.hasAttribute(`data-imp-${k}`)), shut = el.hasAttribute('data-imp-shut'), opens = shut || opened.has(el.getAttribute('data-imp-id'));
+    const looks = (el, c0 = c) => {
+      const d = { ...c0.of(el) }, out = {}, force = ['show', 'reveal', 'scroll'].some((k) => el.hasAttribute(`data-imp-${k}`)), shut = el.hasAttribute('data-imp-shut'), opens = shut || opened.has(el.getAttribute('data-imp-id'));
       const HIDE = ['opacity', 'transform', 'translate', 'visibility', 'filter', 'clip-path', 'transition', 'transition-property', 'transition-duration', 'transition-delay', 'transition-timing-function', 'will-change'], SHUT = [...HIDE, 'display', 'height', 'max-height', 'overflow', 'overflow-x', 'overflow-y', 'grid-template-rows', 'pointer-events'];
       const lift = (m) => { if (force) HIDE.forEach((k) => delete m[k]); if (shut) SHUT.forEach((k) => { if (k !== 'display' || m[k] === 'none') delete m[k]; }); };
       lift(d);
-      sized(el, d);
+      sized(el, d, c0 === cb && c0.of(el)['font-weight'] !== c.of(el)['font-weight']);
       // scroll-reveal elements would stay invisible without their script
       const waiting = (m) => !sheets && m.opacity === '0' && (el.textContent.trim() || el.querySelector('img, svg')) && !/none/.test(m['pointer-events'] || '') && !['absolute', 'fixed'].includes(m.position) && m.visibility !== 'hidden';
       if (waiting(d)) ['opacity', 'transform', 'translate', 'visibility', 'filter'].forEach((k) => delete d[k]);
       out.desktop = drop0(note(tidy(d)));
-      let above = { ...c.of(el) }; lift(above);
+      let above = { ...c0.of(el) }; lift(above);
       if (opens) { const as = out.desktop.display && out.desktop.display !== 'none' ? out.desktop.display : 'block'; opening.set(el, as); if (shut) out.desktop.display = 'none'; }
-      for (const w of ['tablet', 'mobile']) { const m = { ...c.of(el, w) }, diff = {}; lift(m); for (const [k, v] of Object.entries(m)) if (above[k] !== v) diff[k] = v; for (const k of Object.keys(above)) if (!(k in m)) diff[k] = 'initial'; if (waiting(m)) ['opacity', 'transform', 'visibility'].forEach((k) => delete diff[k]); if (Object.keys(diff).length) { const t = note(tidy(diff)); if (Object.keys(t).length) out[w] = t; } above = m; }
-      for (const s of ['hover', 'focus', 'active']) { const m = tidy(c.of(el, 'desktop', s)); if (Object.keys(m).length) out[`desktop:${s}`] = note(m); }
+      for (const w of ['tablet', 'mobile']) { const m = { ...c0.of(el, w) }, diff = {}; lift(m); for (const [k, v] of Object.entries(m)) if (above[k] !== v) diff[k] = v; for (const k of Object.keys(above)) if (!(k in m)) diff[k] = 'initial'; if (waiting(m)) ['opacity', 'transform', 'visibility'].forEach((k) => delete diff[k]); if (Object.keys(diff).length) { const t = note(tidy(diff)); if (Object.keys(t).length) out[w] = t; } above = m; }
+      for (const s of ['hover', 'focus', 'active']) { const m = tidy(c0.of(el, 'desktop', s)); if (Object.keys(m).length) out[`desktop:${s}`] = note(m); }
       return out;
     };
     const opened = new Set([...inner.body.querySelectorAll('[data-imp-opens], [data-imp-tab]')].flatMap((x) => (x.getAttribute('data-imp-opens') || x.getAttribute('data-imp-tab')).split(' '))), opening = new Map(), nodeOf = new Map(), hovers = new Set(c.over.flatMap((o) => o.to));
-    const parts = (el) => ['before', 'after'].map((p) => { const m = c.of(el, 'desktop', p); if (!m.content || /^(none|normal)$/.test(m.content)) return ''; return `&::${p} {\n${Object.entries(note({ content: m.content, ...tidy(m) })).map(([k, v]) => `  ${k}: ${v};`).join('\n')}\n}`; }).filter(Boolean).join('\n');
+    const parts = (el, c0 = c) => ['before', 'after'].map((p) => { const m = c0.of(el, 'desktop', p); if (!m.content || /^(none|normal)$/.test(m.content)) return ''; return `&::${p} {\n${Object.entries(note({ content: m.content, ...tidy(m) })).map(([k, v]) => `  ${k}: ${v};`).join('\n')}\n}`; }).filter(Boolean).join('\n');
     const attrs = (el) => { const o = {}; for (const a of el.attributes) if (KEEP.has(a.name) || /^aria-[a-z]+$/.test(a.name)) o[a.name] = a.value || true; if (/^[A-Za-z][\w-]*$/.test(el.id)) o.id = el.id; if (el.tagName === 'A') { const v = link(A(el, 'href')); if (v) o.href = v; if (el.getAttribute('target') === '_blank') o.target = '_blank'; } return o; };
     const flows = (el) => { const d = c.shown.get(el); return !d || (/^(inline|contents)$/.test(d.display) && !['absolute', 'fixed'].includes(d.position)); };
     const onlyLinks = (el) => el.children.length > 1 && [...el.childNodes].every((x) => (x.nodeType === 3 ? !/\w/.test(x.data) : x.nodeType !== 1 || ['a', 'button'].includes(x.localName)));
     const pre = (el) => !!c.shown.get(el)?.pre;
     const isWords = (el) => (el.textContent.trim() !== '' || (pre(el) && el.textContent !== '')) && !el.querySelector('[data-imp-opens], [data-imp-tab], [data-imp-id]') && !el.matches('[data-imp-slider], [data-imp-marquee]') && !onlyLinks(el) && [...el.querySelectorAll('*')].every((x) => INLINE.has(x.localName) && flows(x) && !c.values.desktop.get(x)?.before?.content && !c.values.desktop.get(x)?.after?.content);
     const STYLED = /^(color|padding|margin|border|font-|background-color|background-image|text-decoration|letter-spacing|text-transform|-webkit-text-fill-color|-webkit-background-clip|background-clip|white-space)/;
-    const writing = (el) => [...el.childNodes].map((n) => {
+    const writing = (el, c0 = c) => [...el.childNodes].map((n) => {
       if (n.nodeType === 3) return esc(pre(el) ? n.data : n.data.replace(/\s+/g, ' ')).replace(/&quot;/g, '"');
       if (n.nodeType !== 1 || !INLINE.has(n.localName)) return '';
       if (['br', 'wbr'].includes(n.localName)) return `<${n.localName}>`;
-      const st = Object.entries(tidy(c.of(n))).filter(([k, v]) => STYLED.test(k) && !/url\(/.test(v)).map(([k, v]) => `${k}: ${v}`).join('; '), href = n.localName === 'a' ? link(A(n, 'href')) : '', body = writing(n);
+      const st = Object.entries(tidy(c0.of(n))).filter(([k, v]) => STYLED.test(k) && !/url\(/.test(v)).map(([k, v]) => `${k}: ${v}`).join('; '), href = n.localName === 'a' ? link(A(n, 'href')) : '', body = writing(n, c0);
       if (n.localName === 'span' && !st) return body;
       return `<${n.localName}${href ? ` href="${esc(href)}"` : ''}${st ? ` style="${esc(st)}"` : ''}>${body}</${n.localName}>`;
     }).join('');
     let count = 0;
     const naming = (el, fallback) => el.getAttribute('aria-label')?.slice(0, 40) || (el.id && !/\d{3,}/.test(el.id) && words(el.id).slice(0, 30)) || NAMES[el.localName] || fallback;
-    const make = (type, name, el, x = {}) => { const n = M.N(type, name, '', { tag: el.localName, attrs: attrs(el), ...x }), first = [...el.classList].find((k) => /^[a-z][\w-]{2,30}$/i.test(k)); n.styles = looks(el); nodeOf.set(el, n); const p = [parts(el), opening.has(el) ? `&.is-shown { display: ${opening.get(el)}; opacity: 1; visibility: visible; transform: none; height: auto; max-height: none; pointer-events: auto; }` : ''].filter(Boolean).join('\n'); if (p) n.css = p; const fx = (k) => { try { return JSON.parse(el.getAttribute(`data-imp-${k}`)); } catch { return null; } }; if (el.hasAttribute('data-imp-slider') && fx('slider')) { const o = fx('slider'); for (const w of Object.keys(n.styles)) for (const k of Object.keys(n.styles[w])) if (/^(display|flex|gap|column-gap|grid|align-|justify-|overflow|height|transition|will-change|cursor|touch-action)/.test(k)) delete n.styles[w][k]; n.styles.desktop.display = 'block'; n.styles.desktop.width = '100%'; n.fx.slider = { arrows: !!o.arrows, dots: !!o.dots, autoplay: +o.autoplay || 0 }; } if (el.hasAttribute('data-imp-marquee') && fx('marquee')) { const o = fx('marquee'); n.fx.marquee = { speed: +o.speed || 60, reverse: !!o.reverse }; } if (el.hasAttribute('data-imp-reveal') && !el.closest('[data-imp-slider]')) n.fx.reveal = { type: REVEALS.has(el.getAttribute('data-imp-reveal')) ? el.getAttribute('data-imp-reveal') : 'fade-up', duration: 800 }; if (el.hasAttribute('data-imp-scroll') && fx('scroll')) { const o = {}; for (const [k, v] of Object.entries(fx('scroll'))) if (['x', 'y', 'rotate', 'scale', 'opacity'].includes(k) && Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)) o[k] = v; if (Object.keys(o).length) n.fx.scroll = o; } if (/^(words|chars)$/.test(el.getAttribute('data-imp-text') || '') && M.isText(n)) n.fx.text = { effect: 'rise', by: el.getAttribute('data-imp-text'), stagger: el.getAttribute('data-imp-text') === 'chars' ? 25 : 45, duration: 900 }; if (first) n.cls = slug(first); count++; return n; };
+    const make = (type, name, el, x = {}) => { const n = M.N(type, name, '', { tag: el.localName, attrs: attrs(el), ...x }), first = [...el.classList].find((k) => /^[a-z][\w-]{2,30}$/i.test(k)); n.styles = looks(el); if (cb) raw.set(el, structuredClone(n.styles)); nodeOf.set(el, n); const p = [parts(el), opening.has(el) ? `&.is-shown { display: ${opening.get(el)}; opacity: 1; visibility: visible; transform: none; height: auto; max-height: none; pointer-events: auto; }` : ''].filter(Boolean).join('\n'); if (p) n.css = p; const fx = (k) => { try { return JSON.parse(el.getAttribute(`data-imp-${k}`)); } catch { return null; } }; if (el.hasAttribute('data-imp-slider') && fx('slider')) { const o = fx('slider'); for (const w of Object.keys(n.styles)) for (const k of Object.keys(n.styles[w])) if (/^(display|flex|gap|column-gap|grid|align-|justify-|overflow|height|transition|will-change|cursor|touch-action)/.test(k)) delete n.styles[w][k]; n.styles.desktop.display = 'block'; n.styles.desktop.width = '100%'; n.fx.slider = { arrows: !!o.arrows, dots: !!o.dots, autoplay: +o.autoplay || 0 }; } if (el.hasAttribute('data-imp-marquee') && fx('marquee')) { const o = fx('marquee'); n.fx.marquee = { speed: +o.speed || 60, reverse: !!o.reverse }; } if (el.hasAttribute('data-imp-reveal') && !el.closest('[data-imp-slider]')) n.fx.reveal = { type: REVEALS.has(el.getAttribute('data-imp-reveal')) ? el.getAttribute('data-imp-reveal') : 'fade-up', duration: 800 }; if (el.hasAttribute('data-imp-scroll') && fx('scroll')) { const o = {}; for (const [k, v] of Object.entries(fx('scroll'))) if (['x', 'y', 'rotate', 'scale', 'opacity'].includes(k) && Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)) o[k] = v; if (Object.keys(o).length) n.fx.scroll = o; } if (/^(words|chars)$/.test(el.getAttribute('data-imp-text') || '') && M.isText(n)) n.fx.text = { effect: 'rise', by: el.getAttribute('data-imp-text'), stagger: el.getAttribute('data-imp-text') === 'chars' ? 25 : 45, duration: 900 }; if (first) n.cls = slug(first); count++; return n; };
     const turn = (el, depth) => {
       if (count > 4000 || depth > 60) return null;
       const t = el.localName;
-      if (el.localName !== 'svg' && !opened.has(el.getAttribute('data-imp-id')) && !hovers.has(el) && Object.keys(WIDTHS).every((w) => c.of(el, w).display === 'none')) return null;
+      if (el.localName !== 'svg' && !opened.has(el.getAttribute('data-imp-id')) && !hovers.has(el) && Object.keys(WIDTHS).every((w) => c.of(el, w).display === 'none' && (!cb || cb.of(el, w).display === 'none'))) return null;
+      if (t === 'svg' && cb) remake.set(el, () => { const v = look.svg?.[el.getAttribute('data-lk')]; if (!v) return cleanSvg(el, inner, cb); const s = inner.importNode(parse(v).querySelector('svg'), true); const from = [s, ...s.querySelectorAll('*')], to = [el, ...el.querySelectorAll('*')]; return from.length === to.length ? cleanSvg(s, inner, null) : ''; });
       if (t === 'svg') { const n = make('svg', 'Drawing', el, { tag: 'div', html: cleanSvg(el, inner, c) }); const w = el.getAttribute('width'), hh = el.getAttribute('height'); if (!n.styles.desktop.width && /^\d+(px)?$/.test(w || '')) n.styles.desktop.width = `${parseInt(w, 10)}px`; if (!n.styles.desktop.height && /^\d+(px)?$/.test(hh || '')) n.styles.desktop.height = `${parseInt(hh, 10)}px`; const size = /^(\d+) (\d+)$/.exec(el.getAttribute('data-imp-size') || ''); if (size && !n.styles.desktop.width) { n.styles.desktop.width = `${size[1]}px`; n.styles.desktop.height ||= `${size[2]}px`; } delete n.attrs.id; return n; }
       if (t === 'picture') { const img = el.querySelector('img'); return img ? turn(img, depth + 1) : null; }
       if (t === 'img') { const n = make('image', el.getAttribute('alt')?.slice(0, 40) || 'Image', el, { tag: undefined }); n.attrs.src = picture(el); n.attrs.alt = el.getAttribute('alt') || ''; for (const k of ['width', 'height']) if (/^\d+$/.test(el.getAttribute(k) || '') && !n.styles.desktop[k] && k === 'width') n.attrs[k] = el.getAttribute(k); delete n.tag; return n; }
@@ -302,6 +325,7 @@ export async function convert({ url, doc, get, pageFor, sheets }) {
       }
       if (isWords(el) && !['ul', 'ol', 'table', 'tr', 'tbody', 'thead', 'dl', 'form'].includes(t)) {
         const deco = c.of(el)['background-color'] || c.of(el)['border-top-width'], kind = /^h[1-6]$/.test(t) ? 'heading' : (t === 'button' || (t === 'a' && deco)) ? 'button' : 'text';
+        const says = (k) => (pre(el) ? writing(el, k).replace(/\n$/, '') : writing(el, k).trim()); if (cb) remake.set(el, () => says(cb));
         const n = make(kind, kind === 'heading' ? 'Heading' : kind === 'button' ? el.textContent.trim().slice(0, 30) : t === 'a' ? 'Link' : 'Text', el, { html: pre(el) ? writing(el).replace(/\n$/, '') : writing(el).trim() });
         return n;
       }
@@ -329,6 +353,36 @@ export async function convert({ url, doc, get, pageFor, sheets }) {
       if (tab.length > 1) n.actions = tab.map((x, i) => ({ do: i ? 'hide' : 'show', target: x.id })); else if (open) n.actions = [{ do: 'toggle', target: open.id }];
       if (n.actions?.length && /^(page:|#)/.test(n.attrs.href || '')) delete n.attrs.href;
     });
+    let sideCss = '';
+    if (cb) {
+      const block = (sel, m) => (Object.keys(m).length ? `${sel} {\n${Object.entries(m).map(([k, v]) => `  ${k}: ${v};`).join('\n')}\n}` : ''), root = `:root[data-look="${other}"]`;
+      const both = (A, B, into, tag = '') => {
+        const css = [];
+        for (const s of new Set([...Object.keys(A), ...Object.keys(B)])) {
+          const a = A[s] || {}, b = B[s] || {}, rest = {};
+          for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+            if (a[k] === b[k] || /^(transition|animation|will-change)/.test(k)) continue; const none = k === 'background-color' && s === 'desktop' ? 'transparent' : undefined, j = pairs.join(a[k] ?? none, b[k] ?? none);
+            if (j && (into[s]?.[k] === a[k])) { (into[s] ||= {})[k] = j; continue; }
+            const v = b[k] ?? (k === 'font-weight' && /^h[1-6]$/.test(tag) ? 'bold' : s === 'desktop' ? (INHERITS.test(k) ? 'inherit' : 'initial') : B.desktop?.[k] ?? 'initial'); if (!/url\(/.test(v)) rest[k] = v;
+          }
+          const [w, st] = s.split(':'), body = block(`${root} &${st ? `:${st}` : ''}`, rest); if (body) css.push(w === 'desktop' ? body : `@media (max-width: ${w === 'tablet' ? 991 : 599}px) {\n${body}\n}`);
+        }
+        return css;
+      };
+      nodeOf.forEach((n, el) => {
+        const css = both(raw.get(el), looks(el, cb), n.styles, el.localName), pa = parts(el), pb = parts(el, cb); if (pa !== pb) css.push((pb || '&::before, &::after { content: none; }').replace(/&::/g, `${root} &::`));
+        const again = remake.get(el)?.(); if (again && again !== n.html) { const j = pairs.join(n.html, again); if (j) n.html = j; }
+        if (css.length) n.css = [n.css, ...css].filter(Boolean).join('\n');
+      });
+      for (const sw of inner.body.querySelectorAll('[data-lk-switch]')) {
+        const n = nodeOf.get(sw); if (!n) continue;
+        n.fx['look-toggle'] = {}; n.name = 'Light and dark switch'; delete n.actions; if (sw.localName === 'a') { delete n.attrs.href; n.tag = 'button'; } if (!sw.textContent.trim()) n.attrs['aria-label'] ||= 'Switch between light and dark'; if (!['button', 'a', 'summary'].includes(sw.localName)) { n.attrs.role = 'button'; n.attrs.tabindex = '0'; }
+        const old = (look.lost || []).map(tagged).filter((x) => x && sw.contains(x)).map((x) => nodeOf.get(x)).filter(Boolean), home = [...nodeOf.values()].find((x) => x.children?.some((k) => old.includes(k)));
+        if (home) (look.icons || []).forEach((v, i) => { const svg = parse(String(v)).querySelector('svg'); if (!svg || !old[i]) return; const x = structuredClone(old[i]); x.id = M.N('svg', 'x').id; x.html = cleanSvg(inner.importNode(svg, true), inner, null); x.styles.desktop.display = 'none'; x.css = `${root} & { display: block; }`; old[i].css = [old[i].css, `${root} & { display: none; }`].filter(Boolean).join('\n'); home.children.splice(home.children.indexOf(old[i]) + 1, 0, x); });
+      }
+      const topB = looks(inner.body, cb), htmlB = tidy(cb.of(inner.documentElement)); for (const k of ['background-color', 'background-image', 'color']) if (htmlB[k] && !siteSets(cb, inner.body, k)) topB.desktop[k] = htmlB[k];
+      const left = both(structuredClone(top), topB, top); if (left.length) sideCss = left.join('\n').replace(/ &/g, ' body');
+    }
     let over = '';
     for (const o of c.over) {
       const a = o.from.map((x) => nodeOf.get(x)).filter(Boolean), b = o.to.filter((x) => nodeOf.has(x)); if (!a.length || !b.length || !o.media.every((m) => c.media.get(m).desktop)) continue;
@@ -336,7 +390,7 @@ export async function convert({ url, doc, get, pageFor, sheets }) {
       a.forEach((n) => { n.classes = [...new Set([...(n.classes || []), `on-${o.n}`])]; }); b.forEach((x) => { const n = nodeOf.get(x); n.classes = [...new Set([...(n.classes || []), `to-${o.n}`])]; });
       over += `.on-${o.n}:hover${o.by === ' ' ? ' ' : ` ${o.by} `}.to-${o.n} {\n${Object.entries(note(v)).map(([k, x]) => `  ${k}: ${x} !important;`).join('\n')}\n}\n`;
     }
-    return { over, sections, body: top, files, faces: c.faces, css: [...[...used].map((k) => c.frames.get(k)), over].join('\n').trim(), title, words: inner.body.textContent.replace(/\s+/g, ' ').trim().length, count };
+    return { over, sections, body: top, files, faces: c.faces, css: [...[...used].map((k) => c.frames.get(k)), over, sideCss].join('\n').trim(), title, words: inner.body.textContent.replace(/\s+/g, ' ').trim().length, count };
   } finally { frame.remove(); }
 }
 const siteSets = (c, el, k) => (c.hits.get(el) || []).some((h) => h.from === 1 && read(h.css).some(([p]) => p === k));

@@ -5,7 +5,8 @@ import { call } from './host.js';
 import { dialog, toast, text } from './controls.js';
 import { FONTS } from './generate.js';
 import { linkRepeats } from './components.js';
-import { parse, linksIn, clean, nameFrom, convert } from './import-web.js';
+import { parse, linksIn, clean, nameFrom, convert, Pairs } from './import-web.js';
+import { otherLook } from './look.js';
 import { figmaLink, framesIn, convertFrames } from './import-figma.js';
 import { rgb, contrast } from './look.js';
 import { keepPages } from './live.js';
@@ -106,18 +107,33 @@ function addPages(list, fresh, copied = []) {
 }
 
 const NEUTRAL = (c) => { const [r, g, b, a] = rgb(c); return a < 0.9 || Math.max(r, g, b) - Math.min(r, g, b) < 0.08; };
-function adoptTheme(pr, list) {
-  const body = list[0].body.desktop, t = pr.theme, val = (k) => t.colors.find((c) => c.key === k), all = [];
+function adoptTheme(pr, list, pairs) {
+  const real = (v) => (typeof v === 'string' ? v.replace(/var\(--lk(\d+)\)/g, (_, i) => pairs?.list[i]?.a || '') : v), body = Object.fromEntries(Object.entries(list[0].body.desktop).map(([k, v]) => [k, real(v)])), t = pr.theme, val = (k) => t.colors.find((c) => c.key === k), all = [];
   list.forEach((p) => p.sections.forEach((s) => M.walk(s, (n) => { for (const x of Object.values(n.styles)) all.push(x); })));
   if (body['background-color'] && rgb(body['background-color'])[3] > 0.9) val('bg').value = hexOf(body['background-color']);
   if (body.color && rgb(body.color)[3] > 0.9) val('ink').value = hexOf(body.color);
-  const count = new Map(); all.forEach((s) => ['background-color', 'color', 'border-color'].forEach((k) => { if (s[k] && !/var\(|currentcolor|inherit/i.test(s[k]) && !NEUTRAL(s[k])) { const c = hexOf(s[k]); count.set(c, (count.get(c) || 0) + (k === 'background-color' ? 2 : 1)); } }));
+  const count = new Map(); all.forEach((s) => ['background-color', 'color', 'border-color'].forEach((k) => { const v = real(s[k]); if (v && !/var\(|currentcolor|inherit/i.test(v) && !NEUTRAL(v)) { const c = hexOf(v); count.set(c, (count.get(c) || 0) + (k === 'background-color' ? 2 : 1)); } }));
   const best = [...count].sort((a, b) => b[1] - a[1])[0]; if (best) { val('accent').value = best[0]; val('on-accent').value = contrast('#ffffff', best[0]) >= 3 ? '#ffffff' : '#101214'; }
   const [a, b] = [rgb(val('ink').value), rgb(val('bg').value)], mix = (k) => `#${[0, 1, 2].map((i) => Math.round((a[i] * k + b[i] * (1 - k)) * 255).toString(16).padStart(2, '0')).join('')}`;
   val('muted').value = mix(0.65); val('line').value = mix(0.14); val('surface').value = mix(0.05);
   const names = new Map([['accent', val('accent').value], ['ink', val('ink').value], ['bg', val('bg').value]].filter(([k]) => k !== 'accent' || best).map(([k, v]) => [v, `var(--${k})`]));
   [...all, ...list.map((p) => p.body.desktop)].forEach((s) => ['background-color', 'color', 'border-color'].forEach((k) => { if (s[k] && !/var\(|^(inherit|currentcolor|initial|unset|revert)/i.test(s[k])) { const [, , , a] = rgb(s[k]); const v = a > 0.99 && names.get(hexOf(s[k])); if (v) s[k] = v; } }));
   const fam = /^"([^"]+)"/.exec(body['font-family'] || '')?.[1]; if (fam && FONTS[fam]) { t.fonts = { head: fam, body: fam }; }
+}
+// colours that differ between a site's two versions go into the theme, so both can be edited there
+const colourOf = (c) => { const [r, g, b, a] = rgb(c); return a > 0.99 ? hexOf(c) : `rgb(${[r, g, b].map((v) => Math.round(v * 255)).join(' ')} / ${+a.toFixed(2)})`; };
+function adoptLooks(pr, pages, pairs, base, fresh) {
+  const t = pr.theme, swap = pr.dark?.on && pr.dark.base !== base, first = pages[0].body.desktop, named = new Map(), taken = {}, seen = new Map(), extra = [];
+  const front = ['background-color', 'color'].map((k) => /^var\(--lk(\d+)\)$/.exec(first[k] || '')?.[1]).filter(Boolean).map(Number), order = [...new Set([...front, ...pairs.list.map((_, i) => i).sort((a, b) => pairs.list[b].uses - pairs.list[a].uses)])];
+  for (const i of order) {
+    let a = colourOf(pairs.list[i].a), b = colourOf(pairs.list[i].b); if (swap) [a, b] = [b, a]; const id = `${a}|${b}`; if (seen.has(id)) { named.set(i, seen.get(id)); continue; }
+    const want = i === front[0] ? 'bg' : i === front[1] ? 'ink' : '', hit = t.colors.find((c) => (fresh ? !(c.key in taken) && c.value.toLowerCase() === a && (!want || c.key === want) : pr.dark?.on && c.value === a && pr.dark.colors[c.key] === b));
+    let key = hit?.key; if (!key) { let n = 1; while (t.colors.some((c) => c.key === `shade-${n}`) || extra.some((c) => c.key === `shade-${n}`)) n++; key = `shade-${n}`; extra.push({ key, name: `Shade ${n}`, value: a }); }
+    taken[key] = b; seen.set(id, key); named.set(i, key);
+  }
+  const names = (v) => (typeof v === 'string' ? v.replace(/var\(--lk(\d+)\)/g, (_, i) => `var(--${named.get(+i)})`) : v), fix = (n) => { n.html = names(n.html); n.css = names(n.css); Object.values(n.styles).forEach((m) => { for (const k in m) m[k] = names(m[k]); }); };
+  pages.forEach((p) => { p.sections.forEach((s) => M.walk(s, fix)); Object.values(p.body).forEach((m) => { for (const k in m) m[k] = names(m[k]); }); p.css = names(p.css); });
+  st.commit(() => { const d = pr.dark?.on ? pr.dark : { on: true, auto: false, base, colors: fresh ? otherLook(t.colors).colors : {} }; t.colors.push(...extra); pr.dark = { ...d, colors: { ...d.colors, ...taken } }; });
 }
 const hexOf = (c) => `#${rgb(c).slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`;
 
@@ -129,16 +145,18 @@ async function webGo(picked, tell, fresh, live) {
   if (!loaded.length) throw new Error('None of those pages could be opened.');
   const copied = [...new Set(loaded.filter((p) => !p.got.plain && !/\.invalid$/.test(new URL(p.url).hostname)).map((p) => siteOf(p.url)))];
   if (live) return liveGo(loaded, tell, fresh, missing, get, copied);
+  const pairs = new Pairs(), side = loaded.find((p) => p.got.look)?.got.look.base || '';
   const faces = [], moving = loaded.filter((p) => p.got.layer && p.got.main && !p.got.plain);
   const running = new Map(); if (moving.length) try { (await keepPages(moving, tell)).forEach((k) => running.set(k.id, k.node)); } catch { }
   for (const p of loaded) {
     tell(`Rebuilding ${p.name}`);
     const doc = parse(p.html), desc = doc.querySelector('meta[name=description i]')?.getAttribute('content') || '';
-    const r = await convert({ url: p.url, doc, get, pageFor: (u) => ids.get(clean(u)) || '', sheets: p.got.sheets });
+    const r = await convert({ url: p.url, doc, get, pageFor: (u) => ids.get(clean(u)) || '', sheets: p.got.sheets, look: p.got.look?.base === side ? p.got.look : null, pairs });
     const extra = p.got.data || {}, swap = (v) => (typeof v === 'string' ? v.replace(/https:\/\/capture\.invalid\/(d\d+)/g, (_, k) => extra[k] || '') : v);
     if (Object.keys(extra).length) { r.sections.forEach((s) => M.walk(s, (n) => { for (const k of ['src', 'poster']) if (n.attrs[k]) n.attrs[k] = swap(n.attrs[k]); })); r.files = new Set([...r.files].map(swap).filter(Boolean)); }
-    if (p.got.back && !r.body.desktop['background-color']) r.body.desktop['background-color'] = p.got.back;
+    if (p.got.back && !r.body.desktop['background-color']) r.body.desktop['background-color'] = (p.got.look?.base === side && p.got.look?.back && pairs.join(p.got.back, p.got.look.back)) || p.got.back;
     if (running.has(p.id)) addLayer(r, running.get(p.id), p.got.layer);
+    if (running.has(p.id) && p.got.look) running.get(p.id).live.flip = Object.fromEntries(['at', 'base', 'a', 'b', 'a2', 'b2'].map((k) => [k, p.got.look[k]]));
     if (p.got.cursor) r.cursor = p.got.cursor; r.smooth = p.got.smooth;
     if (r.words < 20 && r.count < 3) { missing.push(`${p.name} (nothing on it could be read)`); continue; }
     faces.push(...r.faces.map((f) => ({ family: f.getPropertyValue('font-family').replace(/["']/g, ''), src: f.getPropertyValue('src'), weight: f.getPropertyValue('font-weight'), style: f.getPropertyValue('font-style'), range: f.getPropertyValue('unicode-range') })));
@@ -155,7 +173,7 @@ async function webGo(picked, tell, fresh, live) {
   }
   const got = await get([...files, ...[...pick.values()].slice(0, 24).map((f) => f.u)]);
   pages.forEach((p) => { p.sections.forEach((s) => M.walk(s, (x) => place(x, got))); place({ styles: p.body, attrs: {} }, got); p.css = p.css.replace(/url\("https?:[^"]*"\)/g, 'none'); });
-  const pr = state.project; if (fresh) adoptTheme(pr, pages);
+  const pr = state.project; if (fresh) adoptTheme(pr, pages, pairs); if (side && pairs.list.length) adoptLooks(pr, pages, pairs, side, fresh);
   addPages(pages, fresh, copied);
   st.commit(() => { for (const f of [...pick.values()].slice(0, 24)) if (got[f.u]?.path) pr.fonts.push({ family: f.family, file: got[f.u].path, ...(/^(\d{1,4}|normal|bold)( \d{1,4})?$/.test(f.weight) ? { weight: f.weight } : {}), ...(/italic|oblique/.test(f.style) ? { style: 'italic' } : {}) }); });
   const lost = [...files].filter((u) => !got[u]?.path).length;

@@ -230,6 +230,15 @@
   addEventListener('DOMContentLoaded', () => tone(true)); addEventListener('load', () => tone(true)); setInterval(() => tone(false), 1000);
   const paletteOf = () => { const use = new Map(), fonts = new Map(); let n = 0; for (const el of document.querySelectorAll('body, body *')) { if (++n > 4000) break; const r = el.getBoundingClientRect(); if (!r.width) continue; const c = getComputedStyle(el); for (const k of ['color', 'background-color', 'border-top-color', 'fill']) { if (k === 'border-top-color' && c.borderTopWidth === '0px') continue; if (k === 'fill' && !(el instanceof SVGElement)) continue; const h = canon(c.getPropertyValue(k)).split('|')[0]; if (h) use.set(h, (use.get(h) || 0) + (k === 'background-color' ? 4 : 1)); } if ([...el.childNodes].some((x) => x.nodeType === 3 && x.data.trim())) { const f = cleanFont(c.fontFamily.split(',')[0]); fonts.set(f, (fonts.get(f) || 0) + 1); } } const back = Object.fromEntries(Object.entries(E.tints).map(([a, b]) => [b, a])); return { colors: [...new Set([...Object.keys(E.tints), ...[...use].sort((a, b) => b[1] - a[1]).map(([h]) => back[h] || h).filter((h) => shades.has(h))])].slice(0, 24), fonts: [...new Set([...Object.keys(E.fonts), ...[...fonts].sort((a, b) => b[1] - a[1]).map(([f]) => f).filter((f) => !Object.values(E.fonts).includes(f))])].slice(0, 10), have: [...new Set([...document.fonts].map((f) => cleanFont(f.family)))].slice(0, 60) }; };
 
+  // follows the site's light and dark switch by pressing the page's own button
+  let flips = 0;
+  addEventListener('message', async (e) => {
+    const f = e.source === parent && e.data?.flip; if (!f || typeof f !== 'object') return; const mine = ++flips, sides = [[document.documentElement, f.a, f.b], [document.body, f.a2, f.b2]], ok = (k) => /^(class|data-[\w-]+)$/.test(k), b = f.to === 'b';
+    const is = () => sides.every(([el, x, y]) => { const want = (b ? y : x) || {}, not = (b ? x : y) || {}; return Object.keys(want).every((k) => { if (want[k] === not[k]) return true; const has = (el.getAttribute(k) || '').split(/\s+/), only = (p, q) => String(p || '').split(/\s+/).filter((c) => c && !String(q || '').split(/\s+/).includes(c)); return only(want[k], not[k]).every((c) => has.includes(c)) && !only(not[k], want[k]).some((c) => has.includes(c)); }); });
+    for (let i = 0; i < 12 && mine === flips; i++) { if (is()) return; try { document.querySelector(String(f.at))?.click(); } catch { } await new Promise((r) => setTimeout(r, 500)); }
+    if (mine === flips && !is()) for (const [el, x, y] of sides) for (const [k, v] of Object.entries((b ? y : x) || {})) if (ok(k)) set.call(el, k, String(v));
+  });
+
   // only the moving drawing, for a page that has been taken apart
   if (opts.only) {
     const st2 = new CSSStyleSheet(); rule.call(st2, 'html, body { background: transparent !important; scrollbar-width: none !important; }'); rule.call(st2, 'body * { visibility: hidden !important; }'); rule.call(st2, 'canvas[data-webby-on] { visibility: visible !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; }');

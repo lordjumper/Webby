@@ -714,6 +714,7 @@
     const load = () => { if (++loads > 1) { el.removeAttribute('srcdoc'); el.src = 'about:blank'; loads = -1e9; } };
     const hear = (e) => {
       if (e.source !== el.contentWindow || e.origin !== (EDITOR ? location.origin : 'null') || !e.data?.webbyLive) return;
+      if (e.data.ready) flip();
       if (e.data.ready) el.style.backgroundImage = 'none';
       if (EDITOR || typeof e.data.go !== 'string') return;
       let u; try { u = new URL(e.data.go); } catch { return; }
@@ -723,12 +724,14 @@
       const page = Object.hasOwn(o.pages, key(u)) && o.pages[key(u)];
       if (page) location.href = page; else if (o.out.includes(u.host)) open(u.href, '_blank', 'noopener,noreferrer');
     };
+    const light = matchMedia('(prefers-color-scheme: dark)'), flip = () => { if (!o.flip) return; const now = document.documentElement.dataset.look || (o.auto ? (light.matches ? 'dark' : 'light') : o.flip.base); el.contentWindow?.postMessage({ flip: { ...o.flip, to: now === o.flip.base ? 'a' : 'b' } }, '*'); };
+    const turned = new MutationObserver(flip); if (o.flip) { turned.observe(document.documentElement, { attributes: true, attributeFilter: ['data-look'] }); light.addEventListener('change', flip); }
     let px = -1, py = -1, due = 0;
     const send = () => { due = 0; const d = document.scrollingElement; el.contentWindow?.postMessage({ follow: [d.scrollTop / Math.max(1, d.scrollHeight - innerHeight), px, py] }, '*'); };
     const follow = (e) => { if (e.type === 'pointermove') { const r = el.getBoundingClientRect(); px = (e.clientX - r.left) / (r.width || 1); py = (e.clientY - r.top) / (r.height || 1); } due ||= requestAnimationFrame(send); };
     if (o.follow) { addEventListener('scroll', follow, { passive: true }); addEventListener('pointermove', follow, { passive: true }); }
     el.addEventListener('load', load); addEventListener('message', hear);
-    return () => { removeEventListener('scroll', follow); removeEventListener('pointermove', follow); el.removeEventListener('load', load); removeEventListener('message', hear); };
+    return () => { turned.disconnect(); light.removeEventListener('change', flip); removeEventListener('scroll', follow); removeEventListener('pointermove', follow); el.removeEventListener('load', load); removeEventListener('message', hear); };
   };
   features['look-toggle'] = (el) => {
     const o = opts(el, 'look-toggle'), other = o.base === 'dark' ? 'light' : 'dark', system = matchMedia(`(prefers-color-scheme: ${other})`);
@@ -743,8 +746,9 @@
     if (EDITOR) return () => {};
     let saved = null; try { saved = localStorage.getItem('look'); } catch { }
     const follow = () => { if (saved || o.auto === false) return; let s = null; try { s = localStorage.getItem('look'); } catch { } if (!s) { delete root.dataset.look; show(); lookChanged(); } };
-    show(); el.addEventListener('click', click); system.addEventListener('change', follow);
-    return () => { el.removeEventListener('click', click); system.removeEventListener('change', follow); };
+    const key = (e) => { if (!el.matches('button, a, summary') && ['Enter', ' '].includes(e.key)) click(e); };
+    show(); el.addEventListener('click', click); el.addEventListener('keydown', key); system.addEventListener('change', follow);
+    return () => { el.removeEventListener('click', click); el.removeEventListener('keydown', key); system.removeEventListener('change', follow); };
   };
 
   function mount(name, el) {

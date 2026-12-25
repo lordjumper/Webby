@@ -273,7 +273,7 @@ public sealed class SafeBrowser : IDisposable
             await AskAsync("Emulation.setDefaultBackgroundColorOverride", new { });
             if (pic is not null) names[n.ToString()] = Keep(Convert.FromBase64String(pic), "image/png");
         }
-        var json = (await RunAsync($"webbyCapture.snapshot({names.ToJsonString()})", 40))?.GetValue<string>() ?? throw new InvalidOperationException("The page came back empty.");
+        var json = (await RunAsync($"webbyCapture.snapshot({names.ToJsonString()})", 80))?.GetValue<string>() ?? throw new InvalidOperationException("The page came back empty.");
         if (json.Length > 40_000_000) throw new InvalidOperationException("That page is too large to bring in.");
         var page = JsonNode.Parse(json)!.AsObject();
         var data = new JsonObject();
