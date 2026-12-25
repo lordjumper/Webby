@@ -138,6 +138,11 @@ public sealed class Bridge(MainWindow window) : IDisposable
             case "history.rename": new History(Project).Rename(S("id")!, S("name")); return true;
 
             case "assets.list": return ListAssets();
+            case "library.list": return Library.List();
+            case "library.save": return Library.Save(S("name")!, a["item"]!.DeepClone().AsObject(), a["files"]!.AsArray().Select(x => x!.GetValue<string>()), ProjectAsset);
+            case "library.use": return new { map = Library.Use(S("id")!, Project), assets = ListAssets() };
+            case "library.rename": return Library.Rename(S("id")!, S("name")!);
+            case "library.remove": return Library.Remove(S("id")!);
             case "assets.import": return ImportDialog(S("kind"), a["multi"]?.GetValue<bool>() ?? true);
             case "assets.drop": return Import(dropped);
             case "assets.importPaths": return Import(a["paths"]!.AsArray().Select(p => p!.GetValue<string>()));
@@ -166,7 +171,8 @@ public sealed class Bridge(MainWindow window) : IDisposable
             case "publish.unlink": RememberSite(S("host")!, null); return PublishInfo();
             case "publish.run": return await PublishAsync(a);
 
-            case "import.page": return await ImportPageAsync(S("url")!);
+            case "import.page": return await ImportPageAsync(S("url")!, a["show"]?.GetValue<bool>() ?? false);
+            case "import.done": _browser?.Dispose(); _browser = null; return true;
             case "import.pick": return ImportPick(a["folder"]?.GetValue<bool>() ?? false);
             case "import.open": return OpenImport(S("path")!);
             case "import.files": return await ImportFilesAsync([.. a["urls"]!.AsArray().Select(x => x!.GetValue<string>())]);
@@ -196,7 +202,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
             Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true });
     }
 
-    private static string Inside(string root, string rel)
+    public static string Inside(string root, string rel)
     {
         var full = Path.GetFullPath(Path.Combine(root, rel));
         if (!full.StartsWith(Path.GetFullPath(root).TrimEnd('\\') + '\\', StringComparison.OrdinalIgnoreCase))
@@ -515,12 +521,33 @@ public sealed class Bridge(MainWindow window) : IDisposable
         try { return Encoding.GetEncoding(charset ?? "utf-8").GetString(d); } catch (ArgumentException) { return Encoding.UTF8.GetString(d); }
     }
 
-    private async Task<object> ImportPageAsync(string url)
+    private SafeBrowser? _browser;
+    private string? _importFrom;
+
+    private async Task<object> ImportPageAsync(string url, bool show)
     {
         if (Local(url) is { } file) return new { html = Decode(await File.ReadAllBytesAsync(file)), url };
+        try
+        {
+            _browser ??= await SafeBrowser.StartAsync(window);
+            var page = await _browser.OpenAsync(url, show);
+            _importFrom = new Uri(page["url"]!.GetValue<string>()).GetLeftPart(UriPartial.Authority) + "/";
+            return page;
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException or IOException or JsonException or ArgumentException)
+        {
+            _browser?.Dispose();
+            _browser = null;
+            if (show) throw;
+            try { return await PlainPageAsync(url, e.Message); } catch (InvalidOperationException plain) { throw e is InvalidOperationException && !e.Message.EndsWith("couldn't be opened.") ? e : plain; }
+        }
+    }
+
+    private static async Task<object> PlainPageAsync(string url, string why)
+    {
         var (data, type, at) = await SafeWeb.GetAsync(url, 8_000_000);
         if (type != "" && !type.Contains("html")) throw new InvalidOperationException("That address isn't a web page.");
-        return new { html = Decode(data), url = at.AbsoluteUri };
+        return new { html = Decode(data), url = at.AbsoluteUri, plain = why };
     }
 
     private string? Local(string url)
@@ -591,7 +618,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
             try
             {
                 byte[] data; var type = "";
-                if (Local(url) is { } file) data = await File.ReadAllBytesAsync(file, stop); else (data, type, _) = await SafeWeb.GetAsync(url, 60_000_000, stop);
+                if (Local(url) is { } file) data = await File.ReadAllBytesAsync(file, stop); else if (_browser?.File(url) is { } had) (data, type) = had; else (data, type, _) = await SafeWeb.GetAsync(url, 60_000_000, stop, _importFrom);
                 if (Interlocked.Add(ref total, data.Length) > MaxTotal) throw new InvalidOperationException("The site is too large.");
                 var ext = SafeWeb.ExtensionOf(data);
                 if (ext == ".svg") data = SafeWeb.CleanSvg(data) ?? throw new InvalidOperationException("Broken drawing.");
@@ -624,7 +651,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
         return new JsonObject { ["files"] = results, ["assets"] = JsonSerializer.SerializeToNode(ListAssets(), Json) };
     }
 
-    public void Dispose() => _server?.Dispose();
+    public void Dispose() { _server?.Dispose(); _browser?.Dispose(); }
 
     private sealed class NaturalOrder : IComparer<string>
     {

@@ -10,22 +10,34 @@ namespace Webby;
 
 public static class SafeWeb
 {
-    public static readonly bool AllowLocal = Environment.GetEnvironmentVariable("WEBBY_TEST") is not null && Environment.GetEnvironmentVariable("WEBBY_TEST_LOCAL_IMPORT") == "1";
+    private static readonly string LocalRule = Environment.GetEnvironmentVariable("WEBBY_TEST") is null ? "" : Environment.GetEnvironmentVariable("WEBBY_TEST_LOCAL_IMPORT") ?? "";
+    public static bool AllowLocal => LocalRule == "1";
+    private static bool TestPort(int port) => int.TryParse(LocalRule, out var p) && p > 1 && p == port;
 
     private static readonly HttpClient Http = new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false, UseCookies = false, UseProxy = false, AutomaticDecompression = DecompressionMethods.All, ConnectTimeout = TimeSpan.FromSeconds(12),
-        // connect to the IP we checked (DNS rebinding)
-        ConnectCallback = async (ctx, stop) =>
-        {
-            var all = await Dns.GetHostAddressesAsync(ctx.DnsEndPoint.Host, stop);
-            var good = all.Where(a => AllowLocal || IsPublic(a)).ToArray();
-            if (good.Length == 0) throw new InvalidOperationException($"{ctx.DnsEndPoint.Host} is not on the public internet.");
-            var s = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-            try { await s.ConnectAsync(good, ctx.DnsEndPoint.Port, stop); return new NetworkStream(s, true); }
-            catch { s.Dispose(); throw; }
-        },
+        ConnectCallback = async (ctx, stop) => await ConnectAsync(ctx.DnsEndPoint.Host, ctx.DnsEndPoint.Port, stop),
     }) { Timeout = TimeSpan.FromSeconds(40) };
+
+    public static bool PortAllowed(int port) => AllowLocal || TestPort(port) || port is 80 or 443;
+
+    // connect to the IP we checked (DNS rebinding)
+    public static async Task<NetworkStream> ConnectAsync(string host, int port, CancellationToken stop)
+    {
+        var all = IPAddress.TryParse(host, out var ip) ? [ip] : await Dns.GetHostAddressesAsync(host, stop);
+        var good = all.Where(a => AllowLocal || TestPort(port) || IsPublic(a)).OrderBy(a => a.AddressFamily == AddressFamily.InterNetwork ? 0 : 1).Take(4).ToArray();
+        if (good.Length == 0) throw new InvalidOperationException($"{host} is not on the public internet.");
+        for (var i = 0; ; i++)
+        {
+            var s = new Socket(good[i].AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            using var soon = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            soon.CancelAfter(5000);
+            try { await s.ConnectAsync(good[i], port, soon.Token); return new NetworkStream(s, true); }
+            catch (Exception e) when (e is SocketException or OperationCanceledException && !stop.IsCancellationRequested && i < good.Length - 1) { s.Dispose(); }
+            catch { s.Dispose(); throw; }
+        }
+    }
 
     public static bool IsPublic(IPAddress a)
     {
@@ -39,15 +51,16 @@ public static class SafeWeb
         return (b[0] & 0xE0) == 0x20 && !(b[0] == 0x20 && b[1] == 0x02) && !(b[0] == 0x20 && b[1] == 0x01 && b[2] == 0 && b[3] == 0) && !(b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8);
     }
 
-    public static async Task<(byte[] Data, string Type, Uri At)> GetAsync(string address, long cap, CancellationToken stop = default)
+    public static async Task<(byte[] Data, string Type, Uri At)> GetAsync(string address, long cap, CancellationToken stop = default, string? from = null)
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var u)) throw new InvalidOperationException("That address isn't valid.");
         for (var hop = 0; hop < 6; hop++)
         {
-            if (u.Scheme is not ("http" or "https") || u.UserInfo != "" || (!AllowLocal && u.Port is not (80 or 443))) throw new InvalidOperationException($"Webby can't open {u.Scheme}://{u.Authority}.");
+            if (u.Scheme is not ("http" or "https") || u.UserInfo != "" || !PortAllowed(u.Port)) throw new InvalidOperationException($"Webby can't open {u.Scheme}://{u.Authority}.");
             using var q = new HttpRequestMessage(HttpMethod.Get, u);
             q.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (compatible; site importer)");
             q.Headers.TryAddWithoutValidation("Accept", "text/html,text/css,image/webp,image/*,font/*,*/*;q=0.5");
+            if (from is not null) q.Headers.TryAddWithoutValidation("Referer", from);
             HttpResponseMessage r;
             try { r = await Http.SendAsync(q, HttpCompletionOption.ResponseHeadersRead, stop); }
             catch (HttpRequestException e) { throw new InvalidOperationException(e.InnerException is InvalidOperationException x ? x.Message : $"{u.Host} didn't answer."); }

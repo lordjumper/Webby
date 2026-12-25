@@ -390,17 +390,70 @@
       s.style.background = `radial-gradient(${size}px circle at ${e.clientX - r.left}px ${e.clientY - r.top}px, ${color}, transparent 70%)`;
     }, () => { s.style.opacity = 0; });
   };
-  features.cursor = (el) => {
-    if (!FINE_POINTER || REDUCED) return;
-    const o = opts(el, 'cursor');
-    const c = document.createElement('div');
-    c.className = 'w-cursor w-cursor-' + (o.type || 'ring');
-    c.style.setProperty('--cursor', o.color || 'currentColor');
-    document.body.append(c);
-    let tx = -100, ty = -100, x = tx, y = ty, s = 1, ts = 1;
-    addEventListener('pointermove', (e) => { tx = e.clientX; ty = e.clientY; ts = e.target.closest && e.target.closest('a,button,[data-actions],[data-tilt]') ? 1.9 : 1; });
-    const loop = () => { x = lerp(x, tx, 0.2); y = lerp(y, ty, 0.2); s = lerp(s, ts, 0.18); c.style.transform = `translate(${x}px,${y}px) scale(${s})`; requestAnimationFrame(loop); };
+  let follower = null;
+  // one shape follows the pointer; the page sets how it looks and elements can change it while hovered
+  function cursor() {
+    if (follower) { follower.uses++; return follower; }
+    const page = document.querySelector('[data-cursor]'), o = page ? opts(page, 'cursor') : null, type = o ? o.type || 'ring' : 'none';
+    const size = (o && +o.size) || { ring: 34, both: 38, dot: 14, blob: 56, image: 40 }[type] || 14, speed = clamp((o && +o.speed) || 0.2, 0.03, 1);
+    const wrap = document.createElement('div'), shape = document.createElement('i'), label = document.createElement('span');
+    wrap.className = `w-cursor w-cursor-${type}${o && o.blend !== false && type !== 'image' ? ' is-blend' : ''}`;
+    wrap.setAttribute('aria-hidden', 'true');
+    wrap.style.setProperty('--cursor', (o && o.color) || 'currentColor');
+    if (type === 'image' && o.src) shape.style.backgroundImage = `url("${o.src}")`;
+    wrap.append(shape, label); document.body.append(wrap);
+    const extra = [];
+    const add = (cls, k, opacity) => { const g = document.createElement('div'); g.className = `w-cursor ${cls}${o.blend === false ? '' : ' is-blend'}`; g.style.setProperty('--cursor', o.color || 'currentColor'); g.style.opacity = 0; g.append(document.createElement('i')); document.body.append(g); extra.push({ g, k, opacity, x: 0, y: 0 }); };
+    if (type === 'both') add('w-cursor-point', 1, 1);
+    for (let i = 0; i < Math.min(12, (o && +o.trail) || 0); i++) add('w-cursor-tail', Math.max(0.05, 0.3 - i * 0.02), 0.5 * (1 - i / 14));
+    if (o && o.hide) document.documentElement.classList.add('w-nocursor');
+
+    const at = { x: 0, y: 0, w: size, h: size, r: size / 2 }, to = { ...at };
+    let px = 0, py = 0, seen = false, over = null, link = null, raf = 0;
+    const aim = () => {
+      const own = over && opts(over, 'cursor-over'), how = own ? '' : link && o ? o.over || 'grow' : '';
+      const image = own && own.src, words = own && own.label;
+      Object.assign(to, { x: px, y: py, w: size, h: size });
+      wrap.classList.toggle('is-fill', how === 'fill' || !!words);
+      wrap.classList.toggle('has-label', !!words); wrap.classList.toggle('has-image', !!image);
+      if (label.textContent !== (words || '')) label.textContent = words || '';
+      wrap.style.setProperty('--cursor', (own && own.color) || (o && o.color) || 'currentColor');
+      if (type !== 'image' || image) shape.style.backgroundImage = image ? `url("${image}")` : ''; else if (o.src) shape.style.backgroundImage = `url("${o.src}")`;
+      if (own) to.w = to.h = +own.size || (words ? 88 : image ? 96 : size * 2);
+      else if (how === 'grow' || how === 'fill') to.w = to.h = size * 1.9;
+      else if (how === 'shrink') to.w = to.h = size * 0.5;
+      to.r = to.h / 2;
+      if (how === 'stick') { const r = link.getBoundingClientRect(); Object.assign(to, { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width + 12, h: r.height + 12, r: (parseFloat(getComputedStyle(link).borderTopLeftRadius) || 4) + 6 }); }
+      wrap.style.opacity = seen && (o || own) ? 1 : 0;
+    };
+    const loop = () => {
+      raf = requestAnimationFrame(loop); aim();
+      const k = REDUCED ? 1 : speed;
+      at.x = lerp(at.x, to.x, k); at.y = lerp(at.y, to.y, k);
+      for (const p of ['w', 'h', 'r']) at[p] = lerp(at[p], to[p], REDUCED ? 1 : 0.18);
+      wrap.style.transform = `translate(${at.x}px,${at.y}px)`;
+      shape.style.width = `${at.w}px`; shape.style.height = `${at.h}px`; shape.style.borderRadius = `${at.r}px`;
+      let hx = px, hy = py;
+      extra.forEach((e) => { e.x = lerp(e.x, hx, e.k); e.y = lerp(e.y, hy, e.k); if (e.k < 1) { hx = e.x; hy = e.y; } e.g.style.transform = `translate(${e.x}px,${e.y}px)`; e.g.style.opacity = seen && !over ? e.opacity : 0; });
+    };
+    const move = (e) => {
+      if (e.pointerType === 'touch') return;
+      px = e.clientX; py = e.clientY;
+      if (!seen) { at.x = px; at.y = py; extra.forEach((x) => { x.x = px; x.y = py; }); }
+      seen = true;
+      const t = e.target.closest ? e.target : null;
+      over = t && t.closest('[data-cursor-over]'); link = t && t.closest('a,button,summary,[role=button],[data-actions],[data-tilt]');
+    };
+    const leave = () => { seen = false; };
+    addEventListener('pointermove', move); document.documentElement.addEventListener('pointerleave', leave);
     loop();
+    follower = { uses: 1, off() { if (--this.uses) return; cancelAnimationFrame(raf); removeEventListener('pointermove', move); document.documentElement.removeEventListener('pointerleave', leave); wrap.remove(); extra.forEach((e) => e.g.remove()); document.documentElement.classList.remove('w-nocursor'); follower = null; } };
+    return follower;
+  }
+  features.cursor = features['cursor-over'] = () => {
+    if (!FINE_POINTER || (REDUCED && !document.querySelector('[data-cursor-over]'))) return;
+    const c = cursor();
+    return () => c.off();
   };
   features.trail = (el) => {
     const { spacing = 90 } = opts(el, 'trail');

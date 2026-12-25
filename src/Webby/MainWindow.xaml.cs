@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        if (Quiet.Testing) Quiet.Away(this);
         _bridge = new Bridge(this);
         SourceInitialized += (_, _) => ApplyTheme(_bridge.IsDark());
         Loaded += async (_, _) => await InitAsync();

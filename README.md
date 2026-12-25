@@ -26,8 +26,9 @@ Needs 64-bit Windows 10 (1809 or later) or Windows 11. The setup file isn't sign
 | | |
 | --- | --- |
 | **Design** | Free layers, grids, themes, dark mode, and separate tablet and phone layouts |
-| **Motion** | Keyframe timeline, scroll effects, frame-by-frame animation, live shaders |
+| **Motion** | Keyframe timeline, scroll effects, custom cursors, frame-by-frame animation, live shaders |
 | **3D** | Drop in FBX, OBJ, GLB, GLTF or STL files |
+| **Reuse** | Save anything as a component and drag it into any project |
 | **Pages** | Linked headers and footers, several languages, custom 404 page, redirects, blog |
 | **Data** | Supabase, PostgreSQL, MySQL, MongoDB, sign-in, Stripe and other services |
 | **Code** | Edit the HTML, CSS and JS of an element, a page or the whole site |
@@ -41,7 +42,8 @@ Needs 64-bit Windows 10 (1809 or later) or Windows 11. The setup file isn't sign
 
 ## Good to know
 
-- Imported sites keep their layout, text and pictures, but not their scripts.
+- Imported sites keep their layout, text, pictures, video and fonts. Menus, tabs, sliders and common scroll effects are rebuilt. A site's own scripts and 3D scenes aren't copied.
+- Components you save to your library stay on your PC and work in every project.
 - Only import sites you own or have permission to copy.
 - Projects are saved in `Documents\Webby Projects`.
 

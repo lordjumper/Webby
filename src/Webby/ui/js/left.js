@@ -10,6 +10,7 @@ import { iconBtn, menu, dialog, confirmBox, color, select, toggle, colorPopover,
 import { call, PROJECT_URL } from './host.js';
 import { fileName } from './output.js';
 import { otherLook } from './look.js';
+import { libraryList, onLibrary } from './library.js';
 const { state, root } = st;
 
 export const TABS = [['insert', 'plus', 'Insert'], ['layers', 'layers', 'Layers'], ['pages', 'files', 'Pages'], ['assets', 'images', 'Files'], ['data', 'database', 'Data'], ['theme', 'palette', 'Theme']];
@@ -20,6 +21,7 @@ export function initLeft(el, rail) {
   drawRail();
   st.on('doc', () => tab !== 'insert' && !host.contains(document.activeElement?.closest?.('input')) && draw());
   st.on('sel', () => { if (tab === 'layers') { state.sel.forEach((id) => M.pathTo(root(), id).slice(0, -1).forEach((n) => shut.delete(n.id))); draw(); host.querySelector('.ly.on')?.scrollIntoView({ block: 'nearest' }); } });
+  onLibrary(() => tab === 'insert' && draw());
   st.on('data', () => { tab = 'data'; drawRail(); draw(); });
   st.on('assets', () => tab === 'assets' && draw()); st.on('page', () => draw());
 }
@@ -39,6 +41,7 @@ function insert() {
     const groups = ELEMENTS.map((g) => [g.group, g.items.filter((i) => f(i[1]) || f(g.group))]).filter((g) => g[1].length);
     const blocks = BLOCKS.filter((b) => f(b[1])), own = (state.project.blocks || []).filter((b) => f(b.name)), linked = (state.project.components || []).filter((c) => f(c.name)), uses = C.copies(state.project);
     list.replaceChildren(
+      ...libraryList(f),
       ...(linked.length ? [h('h3', {}, 'Linked'), h('div', { class: 'blist' }, linked.map((c) => h('div', { class: 'blk' }, h('button', { title: 'Every copy stays the same. Drag one onto the page.', onpointerdown: (e) => { if (e.button === 0) insertDrag(e, c.name, 'link', () => C.instance(state.project, c.id)); } }, icon('link', 16), h('span', { class: 'grow' }, c.name), h('small', {}, uses.get(c.id).length)), iconBtn('x', `Remove ${c.name}`, async () => { if (await confirmBox('Remove linked component', `“${c.name}” leaves this list. The copies stay on your pages, but no longer change together.`, 'Remove')) { st.commit(() => C.removeDef(state.project, c.id)); draw(); } }, { size: 13 }))))] : []),
       ...(own.length ? [h('h3', {}, 'My blocks'), h('div', { class: 'blist' }, own.map((b) => h('div', { class: 'blk' }, h('button', { onpointerdown: (e) => { if (e.button === 0) insertDrag(e, b.name, 'package', () => clone(b.node)); } }, icon('package', 16), b.name), iconBtn('x', `Delete ${b.name}`, () => { st.commit(() => { state.project.blocks = state.project.blocks.filter((x) => x !== b); }); draw(); }, { size: 13 }))))] : []),
       ...groups.flatMap(([g, items]) => [h('h3', {}, g), h('div', { class: 'tiles' }, items.map(tile))]),

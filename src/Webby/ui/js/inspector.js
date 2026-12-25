@@ -177,6 +177,27 @@ const fxToggle = (fx, label, key, def = false) => row(label, toggle({ value: pri
 const fxSelect = (fx, label, key, options, def) => row(label, select({ value: primary().fx[fx]?.[key] ?? def, options, set: (v) => st.edit((n) => { n.fx[fx][key] = v; }) }));
 const replay = (kind) => iconBtn('play', 'Play it now', () => playOnce(primary().id, kind), { size: 14 });
 
+const POINTERS = [['default', 'Arrow'], ['pointer', 'Hand'], ['grab', 'Open hand'], ['crosshair', 'Cross'], ['text', 'Text'], ['move', 'Move'], ['zoom-in', 'Zoom in'], ['zoom-out', 'Zoom out'], ['help', 'Help'], ['wait', 'Busy'], ['not-allowed', 'Not allowed'], ['ew-resize', 'Sideways arrows'], ['none', 'Hidden']];
+const pointerOf = (n) => { const v = n.styles.desktop.cursor || ''; return v.startsWith('url(') ? 'image' : v; };
+const pictureRow = (fx) => row('Picture', h('button', { class: 'btn small', onclick: async () => { const p = await pickAsset('images'); if (p) st.edit((x) => { x.fx[fx].src = p; }); } }, primary().fx[fx]?.src?.split('/').pop() || 'Choose'), primary().fx[fx]?.src && fx === 'cursor-over' ? iconBtn('x', 'Remove picture', () => st.edit((x) => { delete x.fx[fx].src; }), { size: 13 }) : null);
+function cursorRows(n) {
+  const c = n.fx.cursor, type = c?.type || 'ring';
+  return [
+    fxSelect('cursor', 'Shape', 'type', [['ring', 'Ring'], ['both', 'Ring and dot'], ['dot', 'Dot'], ['blob', 'Large'], ['image', 'My picture']], 'ring'), type === 'image' ? pictureRow('cursor') : null,
+    type === 'image' ? null : row('Colour', color({ value: c?.color, clear: false, set: (v) => st.edit((x) => { x.fx.cursor.color = v; }, 'cuc') })),
+    fxRange('cursor', 'Size', 'size', 6, 160, { ring: 34, both: 38, dot: 14, blob: 56, image: 40 }[type], 1, 'px'), fxRange('cursor', 'Follow speed', 'speed', 0.03, 1, 0.2), fxRange('cursor', 'Trail', 'trail', 0, 12, 0, 1),
+    fxSelect('cursor', 'Over links', 'over', [['grow', 'Grow'], ['shrink', 'Shrink'], ['fill', 'Fill in'], ['stick', 'Wrap around it'], ['none', 'Stay the same']], 'grow'),
+    type === 'image' ? null : fxToggle('cursor', 'Invert colours', 'blend', true), fxToggle('cursor', 'Hide pointer', 'hide'),
+    state.project.pages.length > 1 ? h('button', { class: 'btn small', onclick: () => { st.commit(() => state.project.pages.forEach((p) => { p.root.fx.cursor = clone(root().fx.cursor); })); toast('Every page has this cursor now.'); } }, 'Use on every page') : null,
+    h('p', { class: 'hint' }, 'Shown with a mouse only. Try it in Preview.'),
+  ];
+}
+function overRows(n) {
+  const c = n.fx['cursor-over'];
+  return [row('Words', text({ value: c?.label || '', ph: 'None', set: (v) => st.edit((x) => { x.fx['cursor-over'].label = v.slice(0, 40); }) })), pictureRow('cursor-over'),
+    row('Colour', color({ value: c?.color, set: (v) => st.edit((x) => { if (v) x.fx['cursor-over'].color = v; else delete x.fx['cursor-over'].color; }, 'coc') })), fxRange('cursor-over', 'Size', 'size', 6, 240, c?.label ? 88 : 96, 1, 'px')];
+}
+
 function motion(n, isRoot) {
   const f = n.fx;
   const simple = (key, title, on, body) => section(`m-${key}`, title, f[key] ? body : [], toggle({ value: !!f[key], label: title, set: (v) => st.setFx(key, v ? clone(on) : null) }));
@@ -208,7 +229,9 @@ function motion(n, isRoot) {
     isRoot ? null : simple('pointer', 'Drift with pointer', { depth: 20 }, [fxRange('pointer', 'Depth', 'depth', -120, 120, 20, 1, 'px')]),
     M.isContainer(n) && !isRoot ? simple('spotlight', 'Pointer spotlight', { color: 'rgb(255 255 255 / .16)', size: 420 }, [row('Light', color({ value: f.spotlight?.color, clear: false, set: (v) => st.edit((x) => { x.fx.spotlight.color = v; }, 'spc') })), fxRange('spotlight', 'Size', 'size', 80, 1200, 420, 10, 'px')]) : null,
     M.isText(n) ? simple('counter', 'Count up', { from: 0, duration: 1800 }, [fxRange('counter', 'Time', 'duration', 200, 6000, 1800, 100, 'ms')]) : null,
-    isRoot ? simple('cursor', 'Custom cursor', { type: 'ring', color: '#ffffff' }, [fxSelect('cursor', 'Shape', 'type', [['ring', 'Ring'], ['dot', 'Dot'], ['blob', 'Large inverted']], 'ring'), row('Colour', color({ value: f.cursor?.color, clear: false, set: (v) => st.edit((x) => { x.fx.cursor.color = v; }, 'cuc') }))]) : null,
+    isRoot ? simple('cursor', 'Custom cursor', { type: 'ring', color: '#ffffff' }, cursorRows(n)) : null,
+    isRoot ? null : simple('cursor-over', 'Cursor over this', { label: 'View' }, overRows(n)),
+    section('m-point', 'Mouse pointer', [row('Pointer', select({ value: pointerOf(n), ph: 'Automatic', options: [...POINTERS, ['image', 'My picture']], set: async (v) => { if (v !== 'image') return st.setStyle('cursor', v); const p = await pickAsset('images'); if (p) st.setStyle('cursor', `url("${p}") 4 4, auto`); } })), pointerOf(n) === 'image' ? h('p', { class: 'hint' }, 'Browsers only show pointer pictures up to 128 pixels wide, and 32 looks best.') : null]),
     section('m-act', 'When clicked', actions(n), iconBtn('plus', 'Add a click action', () => st.edit((x) => { (x.actions ||= []).push({ do: 'toggle', target: '' }); }), { size: 14 })),
   ];
 }

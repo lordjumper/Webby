@@ -371,7 +371,7 @@ function flowDrag(picks) {
     },
   };
 }
-export function insertDrag(e, label, iconName, make) {
+export function insertDrag(e, label, iconName, make, ready) {
   let ghost, target;
   drag(e, {
     cursor: 'grabbing',
@@ -381,11 +381,12 @@ export function insertDrag(e, label, iconName, make) {
       if (inFrame(ev)) { edgeScroll(ev); const p = toFrame(ev); target = dropAt(p.x, p.y, { section: isSection(ghost.node) }); } else target = null;
       showDrop(target);
     },
-    up() {
+    async up() {
       showDrop(null);
-      if (!ghost) { const n = st.insertSmart(make()); setTimeout(() => reveal(n.id), 60); return; }
+      if (!ghost) { const fresh = make(); if (ready) await ready(fresh); const n = st.insertSmart(fresh); setTimeout(() => reveal(n.id), 60); return; }
       ghost.remove();
       if (!target) return;
+      if (ready) await ready(ghost.node);
       if (target.free) st.floatIn(ghost.node, target.free.x, target.free.y);
       if (target.parent === root() && !isSection(ghost.node) && win.getComputedStyle(doc.body).display === 'block' && !/fixed|absolute/.test(ghost.node.styles.desktop.position || '') && ghost.node.name !== 'Divider') {
         const n = ghost.node; ghost.node = M.N('section', 'Section', 'display:flex;flex-direction:column;gap:32px;padding:96px 6vw', { children: [n] });

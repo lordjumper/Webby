@@ -14,15 +14,19 @@ const MOST = 20;
 export async function importDialog({ enter }) {
   let from = 'web', address = '', found = null, busy = '', close;
   const body = h('div', { class: 'pub' }), info = await call('publish.info');
+  const open = async (url, show) => {
+    const got = await call('import.page', { url, show: !!show }), doc = parse(got.html), first = { url: got.url, name: 'Home', on: true, page: got }, rest = linksIn(doc, got.url).filter((l) => clean(l.url) !== clean(got.url)).slice(0, 60);
+    if (new URL(got.url).pathname.replace(/\/$/, '')) first.name = nameFrom(got.url);
+    offer([first, ...rest.map((l) => ({ ...l, on: !show && !got.blocked && rest.length <= 6 }))], doc.title.split(/[|–—·]/)[0].trim() || new URL(got.url).host, webGo);
+    found.again = got.url; found.blocked = got.blocked;
+  };
   const run = async (label, fn) => { if (busy) return; busy = label; draw(); try { await fn(); } catch (e) { toast(e.message || String(e)); } finally { busy = ''; if (body.isConnected) draw(); } };
   const offer = (list, name, go) => { found = { list, name, go }; };
   const look = {
     web: () => run('Opening the page', async () => {
       let url = address.trim(); if (!url) throw new Error('Type a web address first.');
       if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
-      const got = await call('import.page', { url }), doc = parse(got.html), first = { url: got.url, name: 'Home', on: true, html: got.html }, rest = linksIn(doc, got.url).filter((l) => clean(l.url) !== clean(got.url)).slice(0, 60);
-      if (new URL(got.url).pathname.replace(/\/$/, '')) first.name = nameFrom(got.url);
-      offer([first, ...rest.map((l, i) => ({ ...l, on: i < 6 }))], doc.title.split(/[|–—·]/)[0].trim() || new URL(got.url).host, webGo);
+      await open(url);
     }),
     files: (folder) => run('Reading', async () => { const r = await call('import.pick', { folder }); if (r) offer(r.pages.map((p, i) => ({ url: p.url, name: nameFrom(p.url), note: p.path, on: r.only ? p.path === r.only : i < MOST })), r.name, webGo); }),
     figma: () => run('Asking Figma', async () => {
@@ -35,9 +39,10 @@ export async function importDialog({ enter }) {
   const draw = () => {
     if (busy) return body.replaceChildren(h('p', { class: 'dimtext', role: 'status' }, `${busy}…`));
     if (found) {
-      return body.replaceChildren(h('p', {}, found.list.length > 1 ? 'Choose what to bring in.' : 'Found one page.'),
+      return body.replaceChildren(found.blocked ? h('p', { class: 'imp-warn' }, 'This site is checking for robots, so Webby only sees the check. Open it in a window, pass the check yourself, then bring it in.') : '', h('p', {}, found.list.length > 1 ? 'Choose what to bring in.' : 'Found one page.'),
         h('div', { class: 'imp-pages' }, found.list.map((p) => h('label', {}, h('input', { type: 'checkbox', checked: p.on, onchange: (e) => { p.on = e.target.checked; } }), h('span', {}, p.name), h('small', {}, p.note || p.url.replace(/^https?:\/\//, ''))))),
-        h('p', { class: 'hint' }, from === 'figma' ? 'Text, colours, layout and pictures come across. Prototype links and animations don’t.' : 'Layout, text, pictures and hover styles come across. Scripts are left out for safety, so sliders and menus need adding again.'),
+        h('p', { class: 'hint' }, from === 'figma' ? 'Text, colours, layout and pictures come across. Prototype links and animations don’t.' : 'Layout, text, pictures, fonts and hover styles come across. Menus, tabs, accordions and sliders are rebuilt where Webby recognises them. Other scripts are left out.'),
+        found.again ? h('button', { class: 'btn small', onclick: () => { const u = found.again; run('Waiting for you to choose Use this page', () => open(u, true)); } }, icon('app-window', 14), 'Open it in a window first') : '',
         h('button', { class: 'btn small', onclick: () => { found = null; draw(); } }, 'Choose something else'));
     }
     const field = (ph, go) => { const t = text({ value: address, ph, mono: true, live: true, set: (v) => { address = v; } }); t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); address = t.value; go(); } }); return t; };
@@ -57,11 +62,11 @@ export async function importDialog({ enter }) {
     const { go, name } = found;
     await run('Bringing it in', async () => {
       if (enter) { const pr = M.newProject(name.slice(0, 60) || 'My site'); M.newPage(pr, 'Home'); enter(await call('project.create', { name: pr.name, json: JSON.stringify(pr) })); }
-      const say = await go(picked, (t) => { busy = t; draw(); }, !!enter);
+      const say = await go(picked, (t) => { busy = t; draw(); }, !!enter).finally(() => call('import.done').catch(() => {}));
       shut(); toast(say);
     });
     return false;
-  }, 'primary']], { width: 540 });
+  }, 'primary']], { width: 540, onclose: () => call('import.done').catch(() => {}) });
   return close;
 }
 
@@ -86,9 +91,10 @@ function addPages(list, fresh) {
     for (const x of list) {
       const p = M.newPage(pr, x.name, x.sections); if (x.id) p.id = x.id;
       let s = x.slug || slug(x.name) || 'page'; if (s === 'index') s = 'home'; const base = s; for (let i = 2; used.has(s); i++) s = `${base}-${i}`; used.add(s);
-      Object.assign(p, { slug: s, title: x.title || '', desc: x.desc || '', css: x.css || '' }); p.root.styles = x.body || p.root.styles; made.push(p);
+      Object.assign(p, { slug: s, title: x.title || '', desc: x.desc || '', css: x.css || '' }); p.root.styles = x.body || p.root.styles; if (x.cursor) { const c = rgb(String(x.cursor.color || '')), seen = c[3] > 0.2; p.root.fx.cursor = { type: seen ? 'dot' : 'ring', color: seen ? hexOf(x.cursor.color) : '#ffffff', size: Math.min(80, Math.max(8, Math.round(+x.cursor.size) || 14)), ...(seen ? { blend: false } : {}) }; } made.push(p);
     }
     if (fresh && made.length) { pr.pages = pr.pages.filter((p) => p !== first); state.pageId = made[0].id; }
+    if (fresh && list.some((x) => x.smooth)) pr.smooth = true;
     linkRepeats(pr, made);
   });
   st.goPage(made[0].id);
@@ -106,7 +112,7 @@ function adoptTheme(pr, list) {
   const [a, b] = [rgb(val('ink').value), rgb(val('bg').value)], mix = (k) => `#${[0, 1, 2].map((i) => Math.round((a[i] * k + b[i] * (1 - k)) * 255).toString(16).padStart(2, '0')).join('')}`;
   val('muted').value = mix(0.65); val('line').value = mix(0.14); val('surface').value = mix(0.05);
   const names = new Map([['accent', val('accent').value], ['ink', val('ink').value], ['bg', val('bg').value]].filter(([k]) => k !== 'accent' || best).map(([k, v]) => [v, `var(--${k})`]));
-  [...all, ...list.map((p) => p.body.desktop)].forEach((s) => ['background-color', 'color', 'border-color'].forEach((k) => { if (s[k] && !/var\(/.test(s[k])) { const [, , , a] = rgb(s[k]); const v = a > 0.99 && names.get(hexOf(s[k])); if (v) s[k] = v; } }));
+  [...all, ...list.map((p) => p.body.desktop)].forEach((s) => ['background-color', 'color', 'border-color'].forEach((k) => { if (s[k] && !/var\(|^(inherit|currentcolor|initial|unset|revert)/i.test(s[k])) { const [, , , a] = rgb(s[k]); const v = a > 0.99 && names.get(hexOf(s[k])); if (v) s[k] = v; } }));
   const fam = /^"([^"]+)"/.exec(body['font-family'] || '')?.[1]; if (fam && FONTS[fam]) { t.fonts = { head: fam, body: fam }; }
 }
 const hexOf = (c) => `#${rgb(c).slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`;
@@ -115,18 +121,22 @@ async function webGo(picked, tell, fresh) {
   const get = fetcher(), pages = [], ids = new Map(), missing = [];
   let n = 0;
   const loaded = [];
-  for (const p of picked) { tell(`Opening ${++n} of ${picked.length}`); try { const got = p.html ? { html: p.html, url: p.url } : await call('import.page', { url: p.url }); const id = M.N('page', 'x').id; ids.set(clean(got.url), id); ids.set(clean(p.url), id); loaded.push({ ...p, id, html: got.html, url: got.url }); } catch { missing.push(p.name); } }
+  for (const p of picked) { tell(`Opening ${++n} of ${picked.length}`); try { const got = p.page || await call('import.page', { url: p.url }); if (got.blocked) { missing.push(`${p.name} (robot check)`); continue; } const id = M.N('page', 'x').id; ids.set(clean(got.url), id); ids.set(clean(p.url), id); loaded.push({ ...p, id, got, html: got.html, url: got.url }); } catch { missing.push(p.name); } }
   if (!loaded.length) throw new Error('None of those pages could be opened.');
   const faces = [];
   for (const p of loaded) {
     tell(`Rebuilding ${p.name}`);
     const doc = parse(p.html), desc = doc.querySelector('meta[name=description i]')?.getAttribute('content') || '';
-    const r = await convert({ url: p.url, doc, get, pageFor: (u) => ids.get(clean(u)) || '' });
-    if (r.words < 20 && r.count < 6) { missing.push(`${p.name} (built by scripts, so there is nothing to read)`); continue; }
+    const r = await convert({ url: p.url, doc, get, pageFor: (u) => ids.get(clean(u)) || '', sheets: p.got.sheets });
+    const extra = p.got.data || {}, swap = (v) => (typeof v === 'string' ? v.replace(/https:\/\/capture\.invalid\/(d\d+)/g, (_, k) => extra[k] || '') : v);
+    if (Object.keys(extra).length) { r.sections.forEach((s) => M.walk(s, (n) => { for (const k of ['src', 'poster']) if (n.attrs[k]) n.attrs[k] = swap(n.attrs[k]); })); r.files = new Set([...r.files].map(swap).filter(Boolean)); }
+    if (p.got.back && !r.body.desktop['background-color']) r.body.desktop['background-color'] = p.got.back;
+    if (p.got.cursor) r.cursor = p.got.cursor; r.smooth = p.got.smooth;
+    if (r.words < 20 && r.count < 3) { missing.push(`${p.name} (nothing on it could be read)`); continue; }
     faces.push(...r.faces.map((f) => ({ family: f.getPropertyValue('font-family').replace(/["']/g, ''), src: f.getPropertyValue('src'), weight: f.getPropertyValue('font-weight'), style: f.getPropertyValue('font-style'), range: f.getPropertyValue('unicode-range') })));
     pages.push({ ...r, id: p.id, name: p.name, slug: slug(nameFrom(p.url)), title: r.title.slice(0, 120), desc: desc.slice(0, 300) });
   }
-  if (!pages.length) throw new Error('Those pages build themselves with scripts, which Webby doesn’t run. There was nothing to bring in.');
+  if (!pages.length) throw new Error('Webby couldn’t find anything on that page to bring in. Try Open it in a window first.');
   tell('Bringing in pictures and fonts');
   const files = new Set(pages.flatMap((p) => [...p.files])), names = new Set(); pages.forEach((p) => [p.body, ...collect(p.sections)].forEach((s) => Object.values(s).forEach((m) => (m['font-family'] || '').split(',').forEach((f) => names.add(f.replace(/["']/g, '').trim())))));
   const pick = new Map();
@@ -141,7 +151,8 @@ async function webGo(picked, tell, fresh) {
   addPages(pages, fresh);
   st.commit(() => { for (const f of [...pick.values()].slice(0, 24)) if (got[f.u]?.path) pr.fonts.push({ family: f.family, file: got[f.u].path, ...(/^(\d{1,4}|normal|bold)( \d{1,4})?$/.test(f.weight) ? { weight: f.weight } : {}), ...(/italic|oblique/.test(f.style) ? { style: 'italic' } : {}) }); });
   const lost = [...files].filter((u) => !got[u]?.path).length;
-  return [`${pages.length} page${pages.length > 1 ? 's' : ''} brought in.`, missing.length ? `Left out: ${missing.join(', ')}.` : '', lost ? `${lost} file${lost > 1 ? 's' : ''} couldn’t be fetched.` : ''].filter(Boolean).join(' ');
+  const plain = loaded.filter((p) => p.got.plain);
+  return [`${pages.length} page${pages.length > 1 ? 's' : ''} brought in.`, missing.length ? `Left out: ${missing.join(', ')}.` : '', plain.length ? `${plain.map((p) => p.name).join(', ')} came in without its scripts running, so parts may be missing. ${plain[0].got.plain}` : '', lost ? `${lost} file${lost > 1 ? 's' : ''} couldn’t be fetched.` : ''].filter(Boolean).join(' ');
 }
 const collect = (sections) => { const out = []; sections.forEach((s) => M.walk(s, (n) => { out.push(n.styles); })); return out; };
 

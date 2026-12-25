@@ -1,10 +1,12 @@
 import { spawn } from 'node:child_process';
+import { setPriority, constants } from 'node:os';
+const gently = (p) => { try { setPriority(p.pid, constants.priority.PRIORITY_BELOW_NORMAL); } catch { } return p; };
 import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function launch(tmp, { port = 9333, open, exe } = {}) {
   mkdirSync(tmp, { recursive: true });
-  const app = spawn(resolve(exe || 'src/Webby/bin/Debug/net10.0-windows/win-x64/Webby.exe'), open ? [open] : [], { env: { ...process.env, WEBBY_DATA_DIR: join(tmp, 'data'), WEBBY_TEST: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=*` } });
+  const app = gently(spawn(resolve(exe || 'src/Webby/bin/Debug/net10.0-windows/win-x64/Webby.exe'), open ? [open] : [], { env: { ...process.env, WEBBY_DATA_DIR: join(tmp, 'data'), WEBBY_TEST: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=* --mute-audio --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` } }));
   let target;
   for (let i = 0; i < 60 && !target; i++) { await sleep(250); try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.url.includes('app.webby.example/index.html')); } catch { } }
   if (!target) { app.kill(); throw new Error('App did not start'); }
@@ -12,8 +14,9 @@ export async function launch(tmp, { port = 9333, open, exe } = {}) {
   let id = 0; const wait = new Map(), errors = [];
   ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) { wait.get(d.id)?.(d); wait.delete(d.id); } else if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text); else if (d.method === 'Runtime.consoleAPICalled' && d.params.type === 'error') errors.push(d.params.args.map((a) => a.value || a.description).join(' ')); else if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') errors.push(`${d.params.entry.text} ${d.params.entry.url || ''}`); };
   const send = (method, params = {}) => new Promise((r, j) => { const i = ++id; const t = setTimeout(() => j(new Error(`${method} timed out`)), 15000); wait.set(i, (d) => { clearTimeout(t); d.error ? j(new Error(d.error.message)) : r(d.result); }); ws.send(JSON.stringify({ id: i, method, params })); });
-  await send('Runtime.enable'); await send('Page.enable'); await send('Log.enable');
+  await send('Runtime.enable'); await send('Page.enable'); await send('Log.enable'); await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   const ev = async (expression) => { const r = await send('Runtime.evaluate', { expression: `(async()=>{const st=await import('./js/store.js'),M=await import('./js/model.js'),cv=await import('./js/canvas.js'),host=await import('./js/host.js'),state=st.state;${/;|^\s*(return|const|let)\b/.test(expression) ? expression : `return (${expression})`}})()`, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
+  for (let i = 0; i < 60; i++) { const r = await send('Runtime.evaluate', { expression: `document.readyState==='complete'&&location.host==='app.webby.example'&&!!document.querySelector('#rail button')`, returnByValue: true }).catch(() => null); if (r?.result.value) break; await sleep(150); }
   const mouse = (type, x, y, x2 = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...x2 });
   const api = {
     send, ev, errors, sleep,
@@ -36,7 +39,7 @@ export const clean = (tmp) => rmSync(tmp, { recursive: true, force: true, maxRet
 export async function openBrowser(T, port, kill) {
   const J = JSON.stringify;
   const edge = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find(existsSync);
-  const p = spawn(edge, ['--headless=new', `--remote-debugging-port=${port}`, '--remote-allow-origins=*', `--user-data-dir=${join(T, `edge${port}`)}`, '--window-size=1280,900', '--no-first-run', 'about:blank']); kill.push(p);
+  const p = gently(spawn(edge, ['--headless=new', `--remote-debugging-port=${port}`, '--remote-allow-origins=*', `--user-data-dir=${join(T, `edge${port}`)}`, '--window-size=1280,900', '--no-first-run', 'about:blank'])); kill.push(p);
   let t; for (let i = 0; i < 40 && !t; i++) { await sleep(250); try { t = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page'); } catch { } }
   const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r; });
   let id = 0; const wait = new Map(), errors = [];

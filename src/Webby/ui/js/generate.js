@@ -68,6 +68,17 @@ ul, ol { padding-left: 1.2em; }
 
 const FILL = `:where([data-shader], [data-particles], [data-spotlight]) { position: relative; isolation: isolate; }
 .w-fill { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; z-index: -1; pointer-events: none; border-radius: inherit; }`;
+const CURSOR_CSS = `.w-cursor { position: fixed; left: 0; top: 0; z-index: 9999; pointer-events: none; transition: opacity .2s; }
+.w-cursor.is-blend { mix-blend-mode: difference; }
+.w-cursor > i { position: absolute; display: grid; border-radius: 50%; translate: -50% -50%; box-sizing: border-box; background: center / contain no-repeat; }
+.w-cursor-ring > i, .w-cursor-both > i { border: 1.5px solid var(--cursor); }
+.w-cursor-dot > i, .w-cursor-blob > i, .w-cursor.is-fill > i { background-color: var(--cursor); }
+.w-cursor-point > i { width: 7px; height: 7px; background-color: var(--cursor); }
+.w-cursor-tail > i { width: 9px; height: 9px; background-color: var(--cursor); }
+.w-cursor-image > i, .w-cursor.has-image > i { border: 0; border-radius: 0 !important; background-color: transparent; }
+.w-cursor.has-label, .w-cursor.has-image { mix-blend-mode: normal; }
+.w-cursor > span { position: absolute; translate: -50% -50%; max-width: 160px; width: max-content; text-align: center; font: 600 14px/1.15 var(--font-body); color: #fff; mix-blend-mode: difference; }
+.w-nocursor, .w-nocursor *:not(input, textarea, select) { cursor: none !important; }`;
 const FEATURE_CSS = {
   reveal: `.js [data-reveal]:not(.is-revealed) { opacity: 0; }`,
   text: `.js [data-text]:not(.is-revealed) { opacity: 0; }`,
@@ -108,11 +119,8 @@ const FEATURE_CSS = {
 [data-compare]::after { content: ""; position: absolute; top: 0; bottom: 0; left: var(--split); width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 12px rgb(0 0 0 / .4); }`,
   trail: `:where([data-trail]) { position: relative; overflow: hidden; }
 [data-trail] > img { position: absolute; width: 220px; height: 280px; object-fit: cover; margin: -140px 0 0 -110px; opacity: 0; pointer-events: none; border-radius: 8px; }`,
-  cursor: `.w-cursor { position: fixed; left: 0; top: 0; z-index: 9999; pointer-events: none; mix-blend-mode: difference; }
-.w-cursor::before { content: ""; display: block; border-radius: 50%; translate: -50% -50%; }
-.w-cursor-ring::before { width: 34px; height: 34px; border: 1.5px solid var(--cursor); }
-.w-cursor-dot::before { width: 14px; height: 14px; background: var(--cursor); }
-.w-cursor-blob::before { width: 56px; height: 56px; background: var(--cursor); }`,
+  cursor: CURSOR_CSS,
+  'cursor-over': CURSOR_CSS,
   progress: `[data-progress] { transform-origin: 0 50%; }`,
   w3d: `:where([data-w3d]) { position: relative; }
 [data-w3d].is-error::after { content: "3D model could not be loaded"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; opacity: .6; }`,

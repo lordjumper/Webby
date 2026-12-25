@@ -17,6 +17,7 @@ import { pageFile } from './exporter.js';
 import { assetPath } from './shrink.js';
 import { historyDialog, translateDialog, publishDialog } from './screens.js';
 import { importDialog } from './importer.js';
+import { saveToLibrary } from './library.js';
 import { initBoard, showBoard, boardOpen, fit } from './board.js';
 import { iconBtn, menu, dialog, toast, toggle, row, closePopover, popoverOpen } from './controls.js';
 const { state } = st;
@@ -192,7 +193,7 @@ function contextMenu(at) {
     M.isText(n) ? ['Edit text', () => editText(n.id), { icon: 'pencil', key: 'Enter' }] : null, ['Animate', () => { tabTo('motion'); toggleTimeline(true); }, { icon: 'diamond' }], ['Edit code', () => openCode('html', 'element'), { icon: 'code' }], '-',
     ['Copy', st.copy, { key: 'Ctrl C' }], ['Paste', st.paste, { key: 'Ctrl V', off: !state.clipboard }], ['Duplicate', st.duplicate, { key: 'Ctrl D' }], ['Copy style', st.copyStyle, { key: 'Ctrl Alt C' }], ['Paste style', st.pasteStyle, { key: 'Ctrl Alt V', off: !state.styleClip }], '-',
     ['Group', st.group, { key: 'Ctrl G' }], n.children?.length ? ['Ungroup', st.ungroup, { key: 'Ctrl Shift G' }] : null, ['Bring forward', () => st.arrange('up'), { key: ']' }], ['Send backward', () => st.arrange('down'), { key: '[' }], ['Select parent', selectParent, { key: 'Esc' }],
-    ['Save as my block', saveBlock, { icon: 'package' }], ...(n.comp ? [['Put on every page', () => putEverywhere(n), { icon: 'files', off: state.project.pages.length < 2 }], ['Unlink this copy', () => st.commit(() => C.unlink(n)), { icon: 'unlink' }]] : [['Make linked component', linkIt, { icon: 'link' }]]), '-', ['Delete', st.remove, { danger: true, key: 'Del' }]]);
+    ['Save to my library', saveToLibrary, { icon: 'component' }], ['Save as my block', saveBlock, { icon: 'package' }], ...(n.comp ? [['Put on every page', () => putEverywhere(n), { icon: 'files', off: state.project.pages.length < 2 }], ['Unlink this copy', () => st.commit(() => C.unlink(n)), { icon: 'unlink' }]] : [['Make linked component', linkIt, { icon: 'link' }]]), '-', ['Delete', st.remove, { danger: true, key: 'Del' }]]);
 }
 function linkIt() {
   const n = st.primary(), pr = state.project, i = h('input', { class: 'in', value: n.name }), many = pr.pages.length > 1;
@@ -205,7 +206,7 @@ const topOf = (n) => M.pathTo(st.root(), n.id)[1];
 function putEverywhere(n) { let k = 0; st.commit(() => { k = C.everywhere(state.project, n.comp, st.page(), topOf(n)); }); toast(k ? `Added to ${k} page${k === 1 ? '' : 's'}.` : 'Every page already has it.'); }
 function saveBlock() {
   const n = st.primary(), i = h('input', { class: 'in', value: n.name });
-  dialog('Save as my block', h('label', { class: 'field' }, 'Name', i, h('small', {}, 'Find it at the top of Insert.')), [['Cancel', () => {}], ['Save', () => { st.commit(() => { state.project.blocks.push({ id: Date.now(), name: i.value.trim() || n.name, node: C.plain(n) }); }); toast('Saved to My blocks.'); document.querySelector('#rail button').click(); }, 'primary']]); i.select();
+  dialog('Save as my block', h('label', { class: 'field' }, 'Name', i, h('small', {}, 'Only in this project. Find it at the top of Insert.')), [['Cancel', () => {}], ['Save', () => { st.commit(() => { state.project.blocks.push({ id: Date.now(), name: i.value.trim() || n.name, node: C.plain(n) }); }); toast('Saved to My blocks.'); document.querySelector('#rail button').click(); }, 'primary']]); i.select();
 }
 const selectParent = () => { const p = M.parentOf(st.root(), st.primary().id); st.select(p && p !== st.root() ? p.id : []); };
 const SHORT = [['See all pages', 'Ctrl Shift O'], ['Select all keyframes, then all elements', 'Ctrl A'], ['Move selected keyframes', 'Left / Right, Shift for 10'], ['Hide or show side panels', 'Ctrl \\'], ['Undo / redo', 'Ctrl Z / Ctrl Y'], ['Copy, paste, duplicate', 'Ctrl C, V, D'], ['Copy / paste style', 'Ctrl Alt C / V'], ['Group / ungroup', 'Ctrl G / Ctrl Shift G'], ['Layer order', '[ and ]'], ['Edit text', 'Enter or double-click'], ['Select parent', 'Esc'], ['Nudge free layers', 'Arrow keys, Shift for 10'], ['Ignore snapping', 'Hold Alt while dragging'], ['Keep proportions', 'Hold Shift while resizing'], ['Timeline play', 'Space'], ['Previous / next frame', ', and .'], ['Preview', 'Ctrl P'], ['Export', 'Ctrl E'], ['Publish', 'Ctrl Shift P'], ['Zoom', 'Ctrl + wheel, Ctrl 0 to fit']];
