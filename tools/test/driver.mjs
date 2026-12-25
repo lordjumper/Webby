@@ -39,13 +39,13 @@ export const clean = (tmp) => rmSync(tmp, { recursive: true, force: true, maxRet
 export async function openBrowser(T, port, kill) {
   const J = JSON.stringify;
   const edge = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find(existsSync);
-  const p = gently(spawn(edge, ['--headless=new', `--remote-debugging-port=${port}`, '--remote-allow-origins=*', `--user-data-dir=${join(T, `edge${port}`)}`, '--window-size=1280,900', '--no-first-run', 'about:blank'])); kill.push(p);
+  const p = gently(spawn(edge, ['--headless=new', `--remote-debugging-port=${port}`, '--remote-allow-origins=*', `--user-data-dir=${join(T, `edge${port}`)}`, '--window-size=1280,900', '--no-first-run', '--disable-extensions', '--disable-component-extensions-with-background-pages', '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', 'about:blank'])); kill.push(p);
   let t; for (let i = 0; i < 40 && !t; i++) { await sleep(250); try { t = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page'); } catch { } }
   const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r; });
   let id = 0; const wait = new Map(), errors = [];
   ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) { wait.get(d.id)?.(d.result); wait.delete(d.id); } else if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') errors.push(`${d.params.entry.text} ${d.params.entry.url || ''}`); else if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description); };
   const send = (method, params = {}) => new Promise((r) => { wait.set(++id, r); ws.send(J({ id, method, params })); });
-  await send('Log.enable'); await send('Runtime.enable'); await send('Page.enable'); await send('Network.enable');
+  await send('Page.bringToFront'); await send('Emulation.setFocusEmulationEnabled', { enabled: true }); await send('Log.enable'); await send('Runtime.enable'); await send('Page.enable'); await send('Network.enable');
   const until = async (e) => { let v; for (let i = 0; i < 40; i++) { v = (await send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true })).result.value; if (v) return v; await sleep(200); } return v; };
   return { send, errors, until, go: async (u) => { await send('Page.navigate', { url: u }); await sleep(1300); }, ev: async (e) => (await send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true })).result.value, shot: async (f) => writeFileSync(join(T, f), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')) };
 }

@@ -47,20 +47,28 @@ public static class Library
         return List();
     }
 
-    // copies the files into the project; a different file with the same name sends them all to a folder of their own
     public static JsonObject Use(string id, string project)
     {
         var dir = Folder(id);
-        var files = (JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "item.json")))?["files"] as JsonArray ?? []).Select(x => x!.GetValue<string>()).ToList();
+        return Bring((JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "item.json")))?["files"] as JsonArray ?? []).Select(x => x!.GetValue<string>()), dir, project, id[..8]);
+    }
+
+    // copies the files into the project; a different file with the same name sends them all to a folder of their own
+    public static JsonObject Bring(IEnumerable<string> list, string dir, string project, string from)
+    {
+        var files = list.ToList();
+        var folder = Regex.Replace(from.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-') is { Length: > 0 } f0 ? f0 : "copied";
         var root = Path.Combine(project, "assets");
         string From(string f) => Bridge.Inside(Path.Combine(dir, "assets"), Path.Combine(dir, f));
         string To(string f) => Bridge.Inside(root, Path.Combine(project, f));
         var clash = files.Any(f => File.Exists(To(f)) && !Same(From(f), To(f)));
+        string Moved(string f, string to) => f.Split('/', 3) is { Length: 3 } p ? $"{p[0]}/{p[1]}/{to}/{p[2]}" : f;
+        var spare = folder;
+        for (var n = 2; clash && n < 100 && files.Any(f => File.Exists(To(Moved(f, spare))) && !Same(From(f), To(Moved(f, spare)))); n++) spare = $"{folder}-{n}";
         var map = new JsonObject();
         foreach (var f in files)
         {
-            var parts = f.Split('/', 3);
-            var name = clash && parts.Length == 3 ? $"{parts[0]}/{parts[1]}/{id[..8]}/{parts[2]}" : f;
+            var name = clash ? Moved(f, spare) : f;
             if (!File.Exists(From(f))) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(To(name))!);
             if (!File.Exists(To(name))) File.Copy(From(f), To(name));

@@ -32,6 +32,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
 
     private JsonObject? _settings;
     private string? _project;
+    private readonly HashSet<string> _opened = new(StringComparer.OrdinalIgnoreCase);
     private StaticServer? _server;
 
     private JsonObject Settings
@@ -128,8 +129,10 @@ public sealed class Bridge(MainWindow window) : IDisposable
             case "project.create": return Create(S("name")!, S("dir") ?? DefaultProjectsDir, S("json")!);
             case "project.open": return Open(S("path"));
             case "project.save":
-                var (saveTo, saveJson) = (Path.Combine(Project, ProjectFile), S("json")!);
-                try { new History(Project).BeforeSave(saveTo); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                // a save that arrives after switching tabs still belongs to the project it came from
+                var home = S("path") is { } p0 ? _opened.FirstOrDefault(x => SamePath(x, p0)) ?? throw new InvalidOperationException("That project isn't open.") : Project;
+                var (saveTo, saveJson) = (Path.Combine(home, ProjectFile), S("json")!);
+                try { new History(home).BeforeSave(saveTo); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                 await WriteAtomicAsync(saveTo, saveJson);
                 return true;
             case "history.list": return new History(Project).List();
@@ -138,6 +141,9 @@ public sealed class Bridge(MainWindow window) : IDisposable
             case "history.rename": new History(Project).Rename(S("id")!, S("name")); return true;
 
             case "assets.list": return ListAssets();
+            case "assets.bring":
+                var other = _opened.FirstOrDefault(x => SamePath(x, S("from"))) ?? throw new InvalidOperationException("That project isn't open.");
+                return new { map = Library.Bring(a["files"]!.AsArray().Select(x => x!.GetValue<string>()), other, Project, Path.GetFileName(other)), assets = ListAssets() };
             case "library.list": return Library.List();
             case "library.save": return Library.Save(S("name")!, a["item"]!.DeepClone().AsObject(), a["files"]!.AsArray().Select(x => x!.GetValue<string>()), ProjectAsset);
             case "library.use": return new { map = Library.Use(S("id")!, Project), assets = ListAssets() };
@@ -213,7 +219,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
     public string? ProjectAsset(string urlPath)
     {
         if (_project is null) return null;
-        try { var f = Inside(Path.Combine(_project, "assets"), Path.Combine(_project, urlPath.TrimStart('/'))); return File.Exists(f) ? f : null; }
+        try { var f = Inside(Path.Combine(_project, "assets"), Path.Combine(_project, Regex.Replace(urlPath, "^/~[0-9]+/", "").TrimStart('/'))); return File.Exists(f) ? f : null; }
         catch (InvalidOperationException) { return null; }
     }
 
@@ -258,6 +264,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
         var dir = File.Exists(path) ? Path.GetDirectoryName(Path.GetFullPath(path))! : Path.GetFullPath(path);
         var json = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, ProjectFile)))!;
         _project = dir;
+        _opened.Add(dir);
         Remember(dir, json["name"]?.GetValue<string>() ?? Path.GetFileName(dir));
         return new JsonObject { ["path"] = dir, ["project"] = json, ["assets"] = JsonSerializer.SerializeToNode(ListAssets(), Json) };
     }

@@ -1,6 +1,6 @@
 import { clone, debounce, uid, expand, fnGet, fnSet } from './util.js';
 import { find, parentOf, walk, adopt, copyNode, isContainer, isFree, contains, N } from './model.js';
-import { call } from './host.js';
+import { call, useProject } from './host.js';
 import { sync } from './components.js';
 
 export const state = {
@@ -63,18 +63,24 @@ let writing = Promise.resolve();
 export function saveNow() {
   save_.cancel();
   if (!state.project || !state.path) return Promise.resolve();
-  const json = JSON.stringify(state.project, null, 1);
+  const json = JSON.stringify(state.project, null, 1), path = state.path;
   setSave('saving');
-  writing = writing.catch(() => {}).then(() => call('project.save', { json })).then(() => setSave(save_.pending() ? 'dirty' : 'saved'), (e) => { setSave('error'); emit('toast', `Couldn't save: ${e.message}`); throw e; });
+  writing = writing.catch(() => {}).then(() => call('project.save', { json, path })).then(() => setSave(save_.pending() ? 'dirty' : 'saved'), (e) => { setSave('error'); emit('toast', `Couldn't save: ${e.message}`); throw e; });
   return writing;
 }
 const save_ = debounce(() => saveNow().catch(() => {}), 700);
 const save = () => { setSave('dirty'); save_(); };
 
-export function load(res) {
-  undo = []; redo = []; lastKey = '';
+const sorted = (o) => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+// what a tab keeps while another project is showing
+export const stash = () => ({ json: sorted(state.project), undo, redo, pageId: state.pageId, sel: [...state.sel], bp: state.bp, look: state.look, lang: state.lang });
+export function load(res, was) {
+  useProject(res.path);
+  const back = was && was.json === sorted(res.project) ? was : null;
+  undo = back?.undo || []; redo = back?.redo || []; lastKey = '';
   Object.assign(state, { project: res.project, path: res.path, assets: res.assets, pageId: res.project.pages[0].id, sel: [], bp: 'desktop', st: '', look: '', lang: '' });
   Object.assign(state.timeline, { open: false, animId: null, time: 0, playing: false, rec: false, keys: [] });
+  if (back) { state.pageId = back.pageId; Object.assign(state, { bp: back.bp, look: back.look, lang: back.lang }); state.sel = back.sel.filter((i) => byId(i)); }
   saveState = 'saved';
   emit('open'); emit('page'); emit('doc'); emit('sel'); emit('save');
 }
@@ -200,7 +206,7 @@ export function duplicate() {
   });
   emit('sel');
 }
-export function copy() { const p = topPicks(); if (p.length) { state.clipboard = clone(p); state.keyClip = null; } }
+export function copy() { const p = topPicks(); if (p.length) { state.clipboard = clone(p); state.keyClip = null; state.clipFrom = state.path; state.clipPack = null; } }
 export function paste() {
   if (!state.clipboard) return;
   const nodes = clone(state.clipboard);

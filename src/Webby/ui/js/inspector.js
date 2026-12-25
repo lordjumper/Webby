@@ -7,6 +7,7 @@ import { computed, playOnce, elOf, editText } from './canvas.js';
 import { num, seg, select, toggle, range, text, color, gradient, parseGradient, fontPicker, row, cols, iconBtn, popover, closePopover, menu, toast, confirmBox } from './controls.js';
 import { pickAsset, importAssets } from './left.js';
 import { openCode } from './code.js';
+import { PROJECT_URL } from './host.js';
 import { fileName, LANGUAGES, SAID, langName, isLang, langsOf, translate, checkRedirects } from './output.js';
 import { translateDialog } from './screens.js';
 import { dataOf, allTables, signIns, SIGNINS, usesServer } from './integrations.js';
@@ -376,7 +377,7 @@ function framesSettings(n) {
   const put = (list) => st.edit((x) => { x.fx.frames.images = list; });
   let from = -1;
   return section('t', 'Frames', [
-    h('div', { class: 'frames' }, imgs.map((src, i) => h('div', { class: 'fr', draggable: true, title: `Frame ${i + 1}: drag to reorder`, style: { backgroundImage: `url("https://project.webby.example/${src}")` }, ondragstart: () => { from = i; }, ondragover: (e) => e.preventDefault(), ondrop: (e) => { e.preventDefault(); const l = [...imgs]; l.splice(i, 0, l.splice(from, 1)[0]); put(l); } }, h('small', {}, i + 1), h('button', { title: 'Duplicate frame (hold longer)', 'aria-label': 'Duplicate frame', onclick: () => { const l = [...imgs]; l.splice(i, 0, src); put(l); } }, '+'), h('button', { title: 'Remove frame', 'aria-label': 'Remove frame', onclick: () => put(imgs.filter((_, k) => k !== i)) }, '×')))),
+    h('div', { class: 'frames' }, imgs.map((src, i) => h('div', { class: 'fr', draggable: true, title: `Frame ${i + 1}: drag to reorder`, style: { backgroundImage: `url("${PROJECT_URL}${src}")` }, ondragstart: () => { from = i; }, ondragover: (e) => e.preventDefault(), ondrop: (e) => { e.preventDefault(); const l = [...imgs]; l.splice(i, 0, l.splice(from, 1)[0]); put(l); } }, h('small', {}, i + 1), h('button', { title: 'Duplicate frame (hold longer)', 'aria-label': 'Duplicate frame', onclick: () => { const l = [...imgs]; l.splice(i, 0, src); put(l); } }, '+'), h('button', { title: 'Remove frame', 'aria-label': 'Remove frame', onclick: () => put(imgs.filter((_, k) => k !== i)) }, '×')))),
     h('button', { class: 'btn small', onclick: async () => { const a = await importAssets('images'); if (a.length) put([...imgs, ...a]); } }, icon('plus', 14), 'Add images'),
     h('p', { class: 'hint' }, 'Pick all the images at once. They are ordered by the numbers in their names.'),
     fxRange('frames', 'Frames a second', 'fps', 1, 60, 12, 1), fxSelect('frames', 'Plays', 'mode', [['loop', 'Over and over'], ['pingpong', 'Back and forth'], ['once', 'Once'], ['hover', 'On hover'], ['scroll', 'With scroll']], 'loop'), A('Description', 'alt'),

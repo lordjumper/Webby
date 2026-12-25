@@ -20,7 +20,7 @@ const rulesFor = (css, names, frames) => {
   return go(s.cssRules);
 };
 
-export function pack(node, project, page) {
+export function pack(node, project, page, assets = state.assets) {
   const n = C.plain(node), ids = new Set(), names = new Set(), mark = `c${Date.now().toString(36)}-`;
   M.walk(n, (x) => { ids.add(x.id); (x.classes || []).forEach((c) => names.add(c)); });
   M.walk(n, (x) => {
@@ -36,8 +36,8 @@ export function pack(node, project, page) {
     M.walk(n, (x) => { if (x.classes) x.classes = x.classes.map((c) => mark + c); });
   }
   const text = JSON.stringify(n) + css, fonts = project.fonts.filter((f) => text.includes(f.family));
-  const files = new Set([...text.matchAll(/assets\/[^"'()\\]+/g)].map((m) => m[0]).concat(fonts.map((f) => f.file)).filter((f) => state.assets.some((a) => a.path === f)));
-  [...files].forEach((f) => { const dir = /^assets\/models\/.+\//.exec(f)?.[0]; if (dir) state.assets.forEach((a) => a.path.startsWith(dir) && files.add(a.path)); });
+  const files = new Set([...text.matchAll(/assets\/[^"'()\\]+/g)].map((m) => m[0]).concat(fonts.map((f) => f.file)).filter((f) => assets.some((a) => a.path === f)));
+  [...files].forEach((f) => { const dir = /^assets\/models\/.+\//.exec(f)?.[0]; if (dir) assets.forEach((a) => a.path.startsWith(dir) && files.add(a.path)); });
   return { item: { node: n, css, fonts }, files: [...files] };
 }
 
@@ -49,8 +49,9 @@ export function saveToLibrary() {
   }, 'primary']]); i.select();
 }
 
-async function bringIn(item, node) {
-  const { map, assets } = await call('library.use', { id: item.id }), swap = (t) => Object.entries(map).reduce((s, [a, b]) => s.replaceAll(a, b), t);
+const bringIn = async (item, node) => unpack(item, node, await call('library.use', { id: item.id }));
+export function unpack(item, node, { map, assets }) {
+  const swap = (t) => Object.entries(map).reduce((s, [a, b]) => s.replaceAll(a, b), t);
   state.assets = assets; st.emit('assets');
   Object.assign(node, JSON.parse(swap(JSON.stringify(node))));
   const pr = state.project, css = swap(item.css || ''), fonts = JSON.parse(swap(JSON.stringify(item.fonts || []))).filter((f) => !pr.fonts.some((x) => x.family === f.family && x.weight === f.weight && x.style === f.style));

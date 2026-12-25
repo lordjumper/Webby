@@ -1,10 +1,44 @@
+<div align="center">
+
 # Webby
 
-**Build websites by dragging, dropping and animating. No code needed, but it's there when you want it.**
+**Draw a website. Make it move. Keep the code.**
 
-Webby is a free-form website builder for Windows. Design on a live page, then publish in one click or export clean HTML, CSS and JS that you own.
+A drag-and-drop website builder for Windows, with a keyframe timeline, real 3D and clean HTML at the end.
 
-![The Webby editor](docs/webby.png)
+[**Download for Windows**](../../releases/latest) · [What it can do](#what-it-can-do) · [Build it yourself](#build-it-yourself)
+
+![Three Webby projects open in the editor, with a heading being animated on the timeline](docs/webby.jpg)
+
+</div>
+
+## Make something in five minutes
+
+1. **Start** from a template, a blank page, a website you own or a Figma design.
+2. **Drag** elements onto the page. Double-click any text to change it.
+3. **Style and animate** what you've selected, using the panel on the right.
+4. **Preview** it with `Ctrl P`.
+5. **Publish** to Vercel or Netlify, or **export** a tidy folder and host it anywhere.
+
+## Pick a starting point
+
+Every template is an ordinary project, so you can take it apart and change all of it.
+
+![Nine of the templates that come with Webby](docs/templates.jpg)
+
+## What it can do
+
+| | |
+| --- | --- |
+| 🎨 **Design** | Free layers, grids, themes, dark mode, and separate tablet and phone layouts |
+| 🎬 **Motion** | Keyframe timeline, scroll effects, custom cursors, frame-by-frame animation, live shaders |
+| 🧊 **3D** | Drop in FBX, OBJ, GLB, GLTF or STL files |
+| 🗂️ **Tabs** | Keep several projects open, and copy and paste between them |
+| 🧩 **Reuse** | Save anything as a component and drag it into any project |
+| 📄 **Pages** | Linked headers and footers, several languages, custom 404 page, redirects, blog |
+| 🔌 **Data** | Supabase, PostgreSQL, MySQL, MongoDB, sign-in, Stripe and other services |
+| ⌨️ **Code** | Edit the HTML, CSS and JS of an element, a page or the whole site |
+| 🛟 **Safety net** | Undo, plus earlier versions of every project |
 
 ## Install
 
@@ -12,27 +46,6 @@ Webby is a free-form website builder for Windows. Design on a live page, then pu
 2. Run it. It doesn't need an administrator.
 
 Needs 64-bit Windows 10 (1809 or later) or Windows 11. The setup file isn't signed yet, so Windows may show a warning: choose **More info**, then **Run anyway**.
-
-## How it works
-
-1. **Start** from a template, a blank page, an existing website or a Figma design.
-2. **Drag** elements from the left onto the page. Double-click text to change it.
-3. **Style and animate** whatever is selected, using the panel on the right.
-4. **Preview** with `Ctrl P`.
-5. **Publish** to Vercel or Netlify, or **Export** a folder you can host anywhere.
-
-## What it can do
-
-| | |
-| --- | --- |
-| **Design** | Free layers, grids, themes, dark mode, and separate tablet and phone layouts |
-| **Motion** | Keyframe timeline, scroll effects, custom cursors, frame-by-frame animation, live shaders |
-| **3D** | Drop in FBX, OBJ, GLB, GLTF or STL files |
-| **Reuse** | Save anything as a component and drag it into any project |
-| **Pages** | Linked headers and footers, several languages, custom 404 page, redirects, blog |
-| **Data** | Supabase, PostgreSQL, MySQL, MongoDB, sign-in, Stripe and other services |
-| **Code** | Edit the HTML, CSS and JS of an element, a page or the whole site |
-| **Safety net** | Undo, plus earlier versions of every project |
 
 ## Keys and passwords
 
@@ -42,10 +55,10 @@ Needs 64-bit Windows 10 (1809 or later) or Windows 11. The setup file isn't sign
 
 ## Good to know
 
-- Imported sites keep their layout, text, pictures, video and fonts. Menus, tabs, sliders and common scroll effects are rebuilt. A site's own scripts and 3D scenes aren't copied.
-- Components you save to your library stay on your PC and work in every project.
-- Only import sites you own or have permission to copy.
-- Projects are saved in `Documents\Webby Projects`.
+- Projects are saved in `Documents\Webby Projects`. Components you save stay on your PC.
+- Imported sites keep their layout, text, pictures, video and most fonts. Menus, tabs, sliders and common scroll effects are rebuilt.
+- Sites that change scenes in place as you scroll come in as one section per scene, with their 3D as still pictures. These take about a minute.
+- A site's own scripts aren't copied. Only import sites you own or have permission to copy.
 
 ## Build it yourself
 
