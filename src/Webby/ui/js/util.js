@@ -14,11 +14,13 @@ export function h(tag, props, ...kids) {
 let ICONS = {};
 export const loadIcons = async () => { ICONS = await (await fetch('js/vendor/icons.json')).json(); };
 export const iconNames = () => Object.keys(ICONS);
-export const iconBody = (name) => ICONS[name] || '';
+// ours: a playhead with clips beside it
+const OWN = { 'webby-timeline': '<path d="M4 3h6v2.5l-3 3-3-3z" fill="currentColor"/><path d="M7 8v13"/><rect x="11" y="8" width="10" height="4.5" rx="1.2"/><rect x="11" y="16" width="6" height="4.5" rx="1.2"/>' };
+export const iconBody = (name) => OWN[name] || ICONS[name] || '';
 export function icon(name, size = 16) {
   const s = document.createElement('span');
   s.className = 'ico';
-  s.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.square || ''}</svg>`;
+  s.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${iconBody(name) || ICONS.square || ''}</svg>`;
   return s;
 }
 export const uid = () => Math.random().toString(36).slice(2, 9);

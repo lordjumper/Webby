@@ -4,7 +4,7 @@ import * as st from './store.js';
 import * as C from './components.js';
 import { FONTS, STATES, BREAKPOINTS, EASINGS } from './generate.js';
 import { computed, playOnce, elOf, editText, alignTo, stickTo, sideNow, moveTo, spotOf } from './canvas.js';
-import { num, seg, select, toggle, range, text, color, gradient, parseGradient, fontPicker, row, cols, iconBtn, popover, closePopover, menu, toast, confirmBox } from './controls.js';
+import { num, seg, select, toggle, range, text, color, gradient, parseGradient, parseColor, fontPicker, row, cols, iconBtn, popover, closePopover, menu, toast, confirmBox } from './controls.js';
 import { pickAsset, importAssets } from './left.js';
 import { openCode } from './code.js';
 import { editLive } from './live.js';
@@ -13,9 +13,33 @@ import { fileName, LANGUAGES, SAID, langName, isLang, langsOf, translate, checkR
 import { translateDialog } from './screens.js';
 import { dataOf, allTables, signIns, SIGNINS, usesServer } from './integrations.js';
 import { fieldsFor, recordCard, authFields } from './elements.js';
+import { gallery } from './presets.js';
+import { SHAPES, kindOf, setShape, shapeStyles } from './shapes.js';
 const { state, primary, root, setStyle, setStyles, cascaded, ownStyle } = st;
 
-let host, tab = 'design', collapsed = {}, dirty = false;
+let host, tab = 'design', collapsed = { more: true }, dirty = false;
+// settings most people never need wait behind More, unless they're in use
+let every = false; const opened = {}, has = (...l) => l.some((p) => cascaded(primary(), p));
+export const showEvery = (v) => { every = !!v; if (host && state.project) draw(); };
+function more(key, ...items) {
+  items = items.filter((x) => x && x[2]); const rest = items.filter((x) => !x[0]), all = every || opened[key];
+  return [items.filter((x) => all || x[0]).map((x) => x[2]), rest.length && !every ? h('button', { class: 'morebtn', 'aria-expanded': String(!!all), title: all ? 'Show fewer settings' : `Show ${rest.map((x) => x[1]).join(', ')}`, onclick: () => { opened[key] = !all; draw(); } }, icon(all ? 'chevron-up' : 'chevron-down', 13), h('span', {}, all ? 'Less' : 'More'), all ? null : h('small', {}, rest.map((x) => x[1]).join(', '))) : null];
+}
+// every setting there is for what's selected, for the search box
+export function settingsIndex() {
+  const keep = [every, collapsed, tab], n = primary(), isRoot = n === root(), out = [], had = new Set(); every = true; collapsed = {};
+  try {
+    for (const [k, f] of [['design', design], ['motion', motion], ['settings', settings]]) for (const sec of h('div', {}, f(n, isRoot)).querySelectorAll('.sec')) {
+      const title = sec.querySelector('.sec-t').textContent, add = (label, prop = '') => { const id = `${k}|${title}|${label}`; if (label && /[a-z]/i.test(label) && !had.has(id)) { had.add(id); out.push({ tab: k, sec: sec.dataset.k, title, label, prop }); } }; add(title);
+      sec.querySelectorAll('.lb, .grip').forEach((x) => add(x.textContent, (x.title || '').split(/[:(\n]/)[0].trim()));
+    }
+  } finally { [every, collapsed, tab] = keep; }
+  return out;
+}
+export function goSetting({ tab: t, sec, label = '' }) {
+  tab = t; collapsed[sec] = false; opened[sec] = true; draw(); const box = host.querySelector(`.sec[data-k="${sec}"]`); if (!box) return;
+  const at = [...box.querySelectorAll('.lb, .grip')].find((x) => x.textContent === label), el = at?.closest('.row, .numbox') || box; el.scrollIntoView({ block: 'center' }); el.classList.add('found'); setTimeout(() => el.classList.remove('found'), 1600); if (at) (el.querySelector('input:not([type=range]), select') || el.querySelector('button:not(.lb), input'))?.focus({ preventScroll: true });
+}
 export function initInspector(el) {
   host = el;
   st.on('doc', queue); st.on('sel', () => { dirty = true; draw(); }); st.on('assets', queue); st.on('timeline', queue);
@@ -31,7 +55,7 @@ export const showTab = (t) => { tab = t; draw(); };
 
 function section(key, title, body, extra) {
   const shut = collapsed[key];
-  return h('section', { class: `sec ${shut ? 'shut' : ''}` }, h('header', {}, h('button', { class: 'sec-t', 'aria-expanded': String(!shut), onclick: () => { collapsed[key] = !shut; draw(); } }, title), extra), shut ? null : h('div', { class: 'sec-b' }, body));
+  return h('section', { class: `sec ${shut ? 'shut' : ''}`, 'data-k': key }, h('header', {}, h('button', { class: 'sec-t', 'aria-expanded': String(!shut), onclick: () => { collapsed[key] = !shut; draw(); } }, title), extra), shut ? null : h('div', { class: 'sec-b' }, body));
 }
 const ph = (p) => { const v = cascaded(primary(), p) || computed(primary().id, p); return v.length > 26 ? '' : v.replace(/^(-?\d+\.\d+)(px)$/, (_, n, u) => `${Math.round(n * 10) / 10}${u}`); };
 function prop(label, p, ctl) {
@@ -63,33 +87,35 @@ function design(n, isRoot) {
   return [
     n === st.root() && n.children.some((x) => x.live?.only) && section('t', 'Moving background', [h('button', { class: 'btn small', onclick: () => editLive(n.children.find((x) => x.live?.only)) }, icon('sparkles', 14), 'Edit the effect')]),
     n.type === 'live' && section('t', 'Copied page', [h('button', { class: 'btn small', onclick: () => editLive(n) }, icon('pencil', 14), n.live.only ? 'Edit the effect' : 'Edit the page'), h('p', { class: 'hint' }, n.live.only ? 'This runs the original site’s own drawing. You can change its colours, size, amount and speed.' : 'Change its 3D, colours, layout, words, pictures and code. The page runs in a sealed frame: it can’t see the rest of your site or reach the internet, so its forms don’t send.')]),
+    shapeable(n) && n.type === 'box' ? shapeSec(n) : null,
     cont && layoutSec(n),
     isRoot ? null : section('size', 'Size', [
-      cols(N('W', 'width'), N('H', 'height')), cols(N('Min W', 'min-width'), N('Max W', 'max-width')), cols(N('Min H', 'min-height'), N('Max H', 'max-height')),
-      prop('Ratio', 'aspect-ratio', SEL('aspect-ratio', [['auto', 'Auto'], ['1 / 1', 'Square'], ['4 / 3', '4 : 3'], ['3 / 2', '3 : 2'], ['16 / 9', '16 : 9'], ['4 / 5', '4 : 5'], ['9 / 16', '9 : 16']])),
-      ['image', 'video'].includes(n.type) ? prop('Fit', 'object-fit', SEL('object-fit', [['cover', 'Fill and crop'], ['contain', 'Show all'], ['fill', 'Stretch']])) : null,
-      cont ? prop('Overflow', 'overflow', SEL('overflow', [['visible', 'Visible'], ['hidden', 'Clip'], ['auto', 'Scroll']])) : null,
+      cols(N('W', 'width'), N('H', 'height')), ['image', 'video'].includes(n.type) ? prop('Fit', 'object-fit', SEL('object-fit', [['cover', 'Fill and crop'], ['contain', 'Show all'], ['fill', 'Stretch']])) : null,
+      ...more('size', [has('min-width', 'max-width', 'min-height', 'max-height'), 'smallest and largest', [cols(N('Min W', 'min-width'), N('Max W', 'max-width')), cols(N('Min H', 'min-height'), N('Max H', 'max-height'))]],
+      [has('aspect-ratio'), 'ratio', prop('Ratio', 'aspect-ratio', SEL('aspect-ratio', [['auto', 'Auto'], ['1 / 1', 'Square'], ['4 / 3', '4 : 3'], ['3 / 2', '3 : 2'], ['16 / 9', '16 : 9'], ['4 / 5', '4 : 5'], ['9 / 16', '9 : 16']]))],
+      cont && [has('overflow'), 'overflow', prop('Overflow', 'overflow', SEL('overflow', [['visible', 'Visible'], ['hidden', 'Clip'], ['auto', 'Scroll']]))]),
     ]),
     isRoot ? null : section('pos', 'Position', [
-      prop('Place', 'position', SEL('position', [['static', 'In the flow'], ['relative', 'In flow, can offset'], ['absolute', 'Free (layered)'], ['sticky', 'Sticky'], ['fixed', 'Fixed to screen']])),
-      n.live ? null : lineUp(n, p, loose),
-      loose ? row('Stays with', seg({ value: sideNow(n), off: false, options: [['left', null, 'Left'], ['centre', null, 'Centre'], ['right', null, 'Right']], set: stickTo })) : null,
-      pos !== 'static' ? [cols(loose && /50%|vw|auto|^$/.test(cascaded(n, 'left')) && elOf(n.id) ? num({ label: 'L', title: 'left', value: `${Math.round(spotOf(n).x)}px`, set: (v) => (/^-?[\d.]+px$|^0$/.test(v) ? moveTo(n, parseFloat(v)) : setStyle('left', v)) }) : N('L', 'left'), N('T', 'top')), cols(N('R', 'right'), N('B', 'bottom')), cols(N('Layer', 'z-index', { unit: '' }), h('div', { class: 'seg' }, [['back', 'send-to-back', 'Send to back'], ['down', 'arrow-down', 'Send backward'], ['up', 'arrow-up', 'Bring forward'], ['front', 'bring-to-front', 'Bring to front']].map(([k, i, t]) => h('button', { title: t, 'aria-label': t, onclick: () => st.arrange(k) }, icon(i, 15)))))] : null,
-      !loose && p && !M.isFree(p) ? prop('Within', 'align-self', SEG('align-self', [['flex-start', 'align-start-vertical', 'Start'], ['center', 'align-center-vertical', 'Centre'], ['flex-end', 'align-end-vertical', 'End'], ['stretch', 'stretch-horizontal', 'Stretch']])) : null,
-      p && /grid/.test(computed(p.id, 'display')) ? cols(N('Cols', 'grid-column', { unit: '' }), N('Rows', 'grid-row', { unit: '' })) : null,
-      p && /flex/.test(computed(p.id, 'display')) ? cols(N('Grow', 'flex-grow', { unit: '' }), N('Shrink', 'flex-shrink', { unit: '' })) : null,
+      ...more('pos', [['sticky', 'fixed'].includes(cascaded(n, 'position')), 'place', prop('Place', 'position', SEL('position', [['static', 'In the flow'], ['relative', 'In flow, can offset'], ['absolute', 'Free (layered)'], ['sticky', 'Sticky'], ['fixed', 'Fixed to screen']]))],
+      [true, '', n.live ? null : lineUp(n, p, loose)],
+      loose && [true, '', row('Stays with', seg({ value: sideNow(n), off: false, options: [['left', null, 'Left'], ['centre', null, 'Centre'], ['right', null, 'Right']], set: stickTo }))],
+      pos !== 'static' && [loose || has('left', 'top'), 'offset', cols(loose && /50%|vw|auto|^$/.test(cascaded(n, 'left')) && elOf(n.id) ? num({ label: 'L', title: 'left', value: `${Math.round(spotOf(n).x)}px`, set: (v) => (/^-?[\d.]+px$|^0$/.test(v) ? moveTo(n, parseFloat(v)) : setStyle('left', v)) }) : N('L', 'left'), N('T', 'top'))],
+      pos !== 'static' && [has('right', 'bottom'), 'right and bottom', cols(N('R', 'right'), N('B', 'bottom'))], pos !== 'static' && [loose || has('z-index'), 'layer', cols(N('Layer', 'z-index', { unit: '' }), h('div', { class: 'seg' }, [['back', 'send-to-back', 'Send to back'], ['down', 'arrow-down', 'Send backward'], ['up', 'arrow-up', 'Bring forward'], ['front', 'bring-to-front', 'Bring to front']].map(([k, i, t]) => h('button', { title: t, 'aria-label': t, onclick: () => st.arrange(k) }, icon(i, 15)))))],
+      p && /grid/.test(computed(p.id, 'display')) && [has('grid-column', 'grid-row'), 'columns and rows', cols(N('Cols', 'grid-column', { unit: '' }), N('Rows', 'grid-row', { unit: '' }))],
+      p && /flex/.test(computed(p.id, 'display')) && [has('flex-grow', 'flex-shrink'), 'grow and shrink', cols(N('Grow', 'flex-grow', { unit: '' }), N('Shrink', 'flex-shrink', { unit: '' }))]),
     ]),
     section('space', 'Spacing', spacing()),
     (txt || cont || n.type === 'input') && section('type', 'Text', [
       prop('Font', 'font-family', fontPicker({ value: ownStyle(n, 'font-family'), ph: ph('font-family'), fonts: Object.keys(FONTS), set: (v) => setStyle('font-family', v) })),
       cols(N('Size', 'font-size'), SEL('font-weight', [['300', 'Light'], ['400', 'Regular'], ['500', 'Medium'], ['600', 'Semibold'], ['700', 'Bold'], ['800', 'Extra bold'], ['900', 'Black']])),
-      cols(N('Line', 'line-height', { unit: '', step: 0.05 }), N('Track', 'letter-spacing', { unit: 'em', step: 0.01 })),
       prop('Colour', 'color', COL('color')),
       prop('Align', 'text-align', SEG('text-align', [['left', 'text-align-start', 'Left'], ['center', 'text-align-center', 'Centre'], ['right', 'text-align-end', 'Right'], ['justify', 'text-align-justify', 'Justify']])),
-      prop('Style', 'font-style', h('div', { class: 'seg' }, [['font-style', 'italic', 'normal', 'italic', 'Italic'], ['text-decoration', 'underline', 'none', 'underline', 'Underline'], ['text-decoration', 'line-through', 'none', 'strikethrough', 'Strikethrough'], ['text-transform', 'uppercase', 'none', 'case-upper', 'Capitals']].map(([pr, on, , ic, t]) => { const is = cascaded(n, pr) === on; return h('button', { class: is ? 'on' : '', title: t, 'aria-label': t, onclick: () => setStyle(pr, is ? '' : on) }, icon(ic, 15)); }))),
-      txt ? fillText(n) : null,
+      ...more('type', [has('line-height', 'letter-spacing'), 'line height and letter spacing', cols(N('Line', 'line-height', { unit: '', step: 0.05 }), N('Track', 'letter-spacing', { unit: 'em', step: 0.01 }))],
+      [has('font-style', 'text-decoration', 'text-transform'), 'italic and underline', prop('Style', 'font-style', h('div', { class: 'seg' }, [['font-style', 'italic', 'normal', 'italic', 'Italic'], ['text-decoration', 'underline', 'none', 'underline', 'Underline'], ['text-decoration', 'line-through', 'none', 'strikethrough', 'Strikethrough'], ['text-transform', 'uppercase', 'none', 'case-upper', 'Capitals']].map(([pr, on, , ic, t]) => { const is = cascaded(n, pr) === on; return h('button', { class: is ? 'on' : '', title: t, 'aria-label': t, onclick: () => setStyle(pr, is ? '' : on) }, icon(ic, 15)); })))],
+      txt && [cascaded(n, 'background-clip') === 'text', 'gradient text', fillText(n)]),
     ]),
     section('fill', 'Fill', fill(n)),
+    shapeable(n) && n.type !== 'box' ? shapeSec(n) : null,
     section('border', 'Border', [
       cols(N('Round', 'border-radius', { min: 0 }), N('Width', 'border-width', { min: 0, set: (v) => setStyles({ 'border-width': v, ...(v && !cascaded(n, 'border-style') ? { 'border-style': 'solid' } : {}), ...(v && !cascaded(n, 'border-color') ? { 'border-color': 'var(--line)' } : {}) }) })),
       cascaded(n, 'border-width') ? [prop('Style', 'border-style', SEL('border-style', [['none', 'None'], ['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['double', 'Double']])), prop('Colour', 'border-color', COL('border-color'))] : null,
@@ -98,23 +124,51 @@ function design(n, isRoot) {
       row('Opacity', range({ value: parseFloat(cascaded(n, 'opacity') || 1), set: (v) => setStyle('opacity', v === 1 ? '' : String(v)) })),
       prop('Shadow', 'box-shadow', SEL('box-shadow', [['none', 'None'], ['0 1px 2px rgb(0 0 0 / .08), 0 4px 12px rgb(0 0 0 / .06)', 'Soft'], ['0 8px 30px rgb(0 0 0 / .14)', 'Lifted'], ['0 30px 80px rgb(0 0 0 / .3)', 'Floating'], ['6px 6px 0 var(--ink)', 'Hard'], ['0 0 60px var(--accent)', 'Glow'], ['inset 0 2px 8px rgb(0 0 0 / .2)', 'Inset']])),
       ownStyle(n, 'box-shadow') ? row('', text({ value: ownStyle(n, 'box-shadow'), mono: true, set: (v) => setStyle('box-shadow', v) })) : null,
-      cols(fnNum('Blur', 'filter', 'blur', 'px'), fnNum('Glass', 'backdrop-filter', 'blur', 'px')),
-      cols(fnNum('Bright', 'filter', 'brightness', '', 0.05), fnNum('Colour', 'filter', 'saturate', '', 0.05)),
-      cols(fnNum('Grey', 'filter', 'grayscale', '', 0.05), fnNum('Hue', 'filter', 'hue-rotate', 'deg', 5)),
-      prop('Blend', 'mix-blend-mode', SEL('mix-blend-mode', ['normal', 'multiply', 'screen', 'overlay', 'difference', 'exclusion', 'color-dodge', 'color-burn', 'soft-light', 'hard-light', 'luminosity', 'color'].map((b) => [b, b[0].toUpperCase() + b.slice(1).replace('-', ' ')]))),
-      prop('Mask', 'clip-path', SEL('clip-path', [['none', 'None'], ['circle(50%)', 'Circle'], ['polygon(50% 0, 100% 100%, 0 100%)', 'Triangle'], ['polygon(50% 0, 100% 50%, 50% 100%, 0 50%)', 'Diamond'], ['polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%)', 'Hexagon'], ['polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%)', 'Star'], ['polygon(0 0, 100% 0, 100% 85%, 0 100%)', 'Slanted edge'], ['polygon(12% 0, 100% 0, 88% 100%, 0 100%)', 'Slant']])),
+      n.type === 'live' || isRoot ? null : glassRows(n),
+      ...more('fx', [has('filter'), 'colour and blur', [cols(fnNum('Blur', 'filter', 'blur', 'px'), fnNum('Hue', 'filter', 'hue-rotate', 'deg', 5)),
+      cols(fnNum('Bright', 'filter', 'brightness', '', 0.05), fnNum('Vivid', 'filter', 'saturate', '', 0.05)),
+      cols(fnNum('Grey', 'filter', 'grayscale', '', 0.05), fnNum('Contrast', 'filter', 'contrast', '', 0.05))]],
+      [has('mix-blend-mode'), 'blend', prop('Blend', 'mix-blend-mode', SEL('mix-blend-mode', ['normal', 'multiply', 'screen', 'overlay', 'difference', 'exclusion', 'darken', 'lighten', 'color-dodge', 'color-burn', 'soft-light', 'hard-light', 'luminosity', 'color'].map((b) => [b, SAY(b)])))],
+      [has('clip-path') && !n.shape, 'mask', prop('Mask', 'clip-path', SEL('clip-path', [['none', 'None'], ['circle(50%)', 'Circle'], ['polygon(50% 0, 100% 100%, 0 100%)', 'Triangle'], ['polygon(50% 0, 100% 50%, 50% 100%, 0 50%)', 'Diamond'], ['polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%)', 'Hexagon'], ['polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%)', 'Star'], ['polygon(0 0, 100% 0, 100% 85%, 0 100%)', 'Slanted edge'], ['polygon(12% 0, 100% 0, 88% 100%, 0 100%)', 'Slant']]))]),
     ]),
     isRoot ? null : section('xf', 'Transform', [
-      cols(N('Rotate', 'rotate', { unit: 'deg' }), N('Scale', 'scale', { unit: '', step: 0.05 })),
-      cols(moveNum('X', 0), moveNum('Y', 1)),
-      cols(fnNum('Tip X', 'transform', 'rotateX', 'deg'), fnNum('Turn Y', 'transform', 'rotateY', 'deg')),
-      cols(fnNum('Skew', 'transform', 'skewX', 'deg'), fnNum('Depth', 'transform', 'perspective', 'px', 50)),
-      prop('Origin', 'transform-origin', SEL('transform-origin', ['center', 'top', 'bottom', 'left', 'right', 'top left', 'top right', 'bottom left', 'bottom right'].map((x) => [x, x[0].toUpperCase() + x.slice(1)]))),
+      cols(N('Rotate', 'rotate', { unit: 'deg', ph: ph('rotate').replace('none', '0deg') }), N('Scale', 'scale', { unit: '', step: 0.05, ph: ph('scale').replace('none', '1') })),
+      ...more('xf', [has('translate'), 'move', cols(moveNum('X', 0), moveNum('Y', 1))],
+      [has('transform'), 'tip, turn and skew', [cols(fnNum('Tip X', 'transform', 'rotateX', 'deg'), fnNum('Turn Y', 'transform', 'rotateY', 'deg')),
+      cols(fnNum('Skew', 'transform', 'skewX', 'deg'), fnNum('Depth', 'transform', 'perspective', 'px', 50))]],
+      [has('transform-origin'), 'origin', prop('Origin', 'transform-origin', select({ value: ownStyle(n, 'transform-origin'), ph: 'Centre', options: ['center', 'top', 'bottom', 'left', 'right', 'top left', 'top right', 'bottom left', 'bottom right'].map((x) => [x, SAY(x)]), set: (v) => setStyle('transform-origin', v) }))]),
     ]),
     section('more', 'Any CSS property', moreCss(n), iconBtn('code', 'Write CSS for this element', () => openCode('css', 'element'))),
+    h('div', { class: 'everyrow' }, row('Show every setting', toggle({ value: every, label: 'Show every setting', set: (v) => { showEvery(v); st.emit('pref', { allSettings: v }); } }))),
   ];
 }
-const fnNum = (label, p, fn, unit, step = 1) => num({ label, title: `${p} ${fn}`, value: st.readFn(p, fn), ph: '', unit, step, set: (v) => { const u = parseUnit(v); const order = fn === 'perspective'; const cur = cascaded(primary(), p); if (order && u && u.n) setStyle(p, `perspective(${v}) ${cur.replace(/perspective\([^)]*\)/, '')}`.trim()); else st.styleFn(p, fn, !u || (u.n === 0 && !['brightness', 'saturate'].includes(fn)) ? '' : v); } });
+const SAY = (v) => { const s = v.replace('-', ' ').replace('color', 'colour').replace('center', 'centre'); return s[0].toUpperCase() + s.slice(1); };
+// a plain box can be any shape; pictures and video can be cut to one
+const shapeable = (n) => !!n.shape || ['image', 'video'].includes(n.type) || (n.type === 'box' && !n.children.length && !n.live && Object.keys(n.fx).every((k) => ['glass', 'reveal', 'scroll', 'tilt', 'pointer', 'magnetic'].includes(k)));
+function shapeSec(n) {
+  const cur = kindOf(n) || (n.shape ? '' : cascaded(n, 'border-radius') === '50%' ? 'circle' : ''), set = (k, o, key) => st.commit(() => st.selected().filter(shapeable).forEach((x) => setShape(x, k, o)), key && `shape:${key}:${state.sel}`);
+  const S = SHAPES[cur], now = S ? shapeStyles(cur, n.shape || {}).o : {}, cutOff = cascaded(n, 'clip-path') && (cascaded(n, 'box-shadow') || cascaded(n, 'border-width'));
+  return section('shape', 'Shape', [
+    h('div', { class: 'shapes', role: 'group', 'aria-label': 'Shape' }, Object.entries(SHAPES).map(([k, s]) => h('button', { class: k === cur ? 'on' : '', title: s.label, 'aria-label': s.label, 'aria-pressed': String(k === cur), onclick: () => set(k) }, h('i', { style: { cssText: Object.entries(k === 'rounded' ? { 'border-radius': '5px' } : shapeStyles(k).css).map(([p, v]) => `${p}:${v}`).join(';') + (k === 'pill' ? ';height:11px' : '') } })))),
+    S ? S.opts.map(([key, label, min, max, step, unit]) => row(label, range({ value: now[key], min, max, step, unit, set: (v) => set(cur, { [key]: v }, key) }))) : null,
+    cutOff ? h('p', { class: 'hint' }, 'Borders and shadows are cut off by this shape.') : null,
+  ]);
+}
+const GLASS = { frosted: ['Frosted', { blur: 14 }], liquid: ['Liquid', { blur: 2, bend: 46, edge: 34, fringe: 0.15 }], bubble: ['Bubble', { blur: 0, bend: 60, edge: 40 }], ribbed: ['Ribbed', { blur: 2, bend: 26, size: 26 }], wavy: ['Wobbly', { blur: 1, bend: 14, size: 90 }], drops: ['Raindrops', { blur: 5, bend: 40, size: 46 }], blocks: ['Blocks', { blur: 3, size: 22 }] };
+function glassRows(n) {
+  if (!M.isContainer(n) && n.type !== 'button') return null;
+  const g = n.fx.glass, kind = g ? (Object.hasOwn(GLASS, g.type) ? g.type : 'liquid') : '', D = kind ? GLASS[kind][1] : {}, plain = !g && st.readFn('backdrop-filter', 'blur');
+  const pick = (v) => st.commit(() => st.selected().forEach((x) => {
+    if (!v) { delete x.fx.glass; const d = x.styles.desktop; if (x.wasFill && d['background-color'] === x.wasFill[1]) { if (x.wasFill[0]) d['background-color'] = x.wasFill[0]; else delete d['background-color']; } delete x.wasFill; return; }
+    const from = x.fx.glass; x.fx.glass = { ...(from?.shine !== undefined ? { shine: from.shine } : {}), type: v }; delete x.styles.desktop['backdrop-filter']; delete x.styles.desktop['-webkit-backdrop-filter'];
+    // you can only see through it if its fill lets you
+    const c = parseColor(computed(x.id, 'background-color')); if (c && c.a > 0.5) { const thin = `rgb(${c.r} ${c.g} ${c.b} / 0.18)`; x.wasFill = [x.styles.desktop['background-color'] || '', thin]; x.styles.desktop['background-color'] = thin; }
+  }));
+  const R = (label, key, min, max, step, unit) => (key in D ? fxRange('glass', label, key, min, max, D[key], step, unit) : null);
+  return [row('Glass', select({ value: kind, ph: 'None', options: Object.entries(GLASS).map(([k, [l]]) => [k, l]), set: pick })),
+    g ? [R('Bend', 'bend', 0, 200, 1, 'px'), R('Edge', 'edge', 4, 120, 1, 'px'), R('Size', 'size', 6, 240, 1, 'px'), R('Rainbow edge', 'fringe', 0, 1, 0.01, ''), R('Blur', 'blur', 0, 40, 0.5, 'px'), fxRange('glass', 'Shine', 'shine', 0, 1, 0.7), h('p', { class: 'hint' }, 'Put it over a picture or some colour. The fill colour tints it.')] : plain ? row('Glass blur', num({ value: plain, unit: 'px', min: 0, set: (v) => st.styleFn('backdrop-filter', 'blur', parseFloat(v) ? v : '') })) : null];
+}
+const fnNum = (label, p, fn, unit, step = 1) => num({ label, title: `${p} ${fn}`, value: st.readFn(p, fn), ph: ['brightness', 'saturate', 'contrast'].includes(fn) ? '1' : `0${unit}`, unit, step, set: (v) => { const u = parseUnit(v); const order = fn === 'perspective'; const cur = cascaded(primary(), p); if (order && u && u.n) setStyle(p, `perspective(${v}) ${cur.replace(/perspective\([^)]*\)/, '')}`.trim()); else st.styleFn(p, fn, !u || (u.n === 0 && !['brightness', 'saturate', 'contrast'].includes(fn)) ? '' : v); } });
 function moveNum(label, i) {
   const parts = (cascaded(primary(), 'translate') || '').split(' ').filter(Boolean);
   return num({ label, title: `Move ${label}`, value: parts[i] || '', ph: '0', set: (v) => { const a = [parts[0] || '0px', parts[1] || '0px']; a[i] = v || '0px'; setStyle('translate', a.every((x) => parseFloat(x) === 0) && !state.timeline.rec ? '' : a.join(' ')); } });
@@ -132,8 +186,8 @@ function layoutSec(n) {
   return section('layout', 'Layout', [
     seg({ value: mode, off: false, options: [['stack', 'align-vertical-space-around', 'Stack'], ['row', 'align-horizontal-space-around', 'Row'], ['grid', 'layout-grid', 'Grid'], ['free', 'layers', 'Free: place things anywhere'], ['block', 'square', 'Plain block'], ['none', 'eye-off', 'Hide at this size']], set }),
     flex ? h('div', { class: 'cols top' }, h('div', { class: 'matrix', role: 'group', 'aria-label': 'Align children' }, A.flatMap(([y, yl]) => A.map(([x, xl]) => h('button', { class: norm(ph(xProp)) === x && norm(ph(yProp)) === y ? 'on' : '', title: `${yl}, ${xl}`, 'aria-label': `${yl} ${xl}`, onclick: () => setStyles({ [xProp]: x, [yProp]: y }) })))),
-      h('div', { class: 'stackctl' }, N('Gap', 'gap', { min: 0 }), select({ value: ownStyle(n, 'justify-content'), ph: 'Spread: none', options: [['space-between', 'Space between'], ['space-around', 'Space around'], ['space-evenly', 'Space evenly']], set: (v) => setStyle('justify-content', v) }), SEL('flex-wrap', [['nowrap', 'One line'], ['wrap', 'Wrap lines']]))) : null,
-    mode === 'grid' ? [cols(num({ label: 'Columns', value: count || '', ph: '–', unit: '', min: 1, max: 12, set: (v) => setStyle('grid-template-columns', v ? `repeat(${Math.max(1, parseInt(v) || 1)}, minmax(0, 1fr))` : '') }), N('Gap', 'gap', { min: 0 })), prop('Tracks', 'grid-template-columns', text({ value: ownStyle(n, 'grid-template-columns'), ph: 'e.g. 2fr 1fr', mono: true, set: (v) => setStyle('grid-template-columns', v) })), prop('Align', 'align-items', SEL('align-items', [['stretch', 'Stretch'], ['start', 'Top'], ['center', 'Centre'], ['end', 'Bottom']]))] : null,
+      h('div', { class: 'stackctl' }, N('Gap', 'gap', { min: 0 }), ...more('layout', [/space/.test(cascaded(n, 'justify-content')), 'spread', select({ value: ownStyle(n, 'justify-content'), ph: 'Spread: none', options: [['space-between', 'Space between'], ['space-around', 'Space around'], ['space-evenly', 'Space evenly']], set: (v) => setStyle('justify-content', v) })], [has('flex-wrap'), 'wrap', SEL('flex-wrap', [['nowrap', 'One line'], ['wrap', 'Wrap lines']])]))) : null,
+    mode === 'grid' ? [cols(num({ label: 'Columns', value: count || '', ph: '–', unit: '', min: 1, max: 12, set: (v) => setStyle('grid-template-columns', v ? `repeat(${Math.max(1, parseInt(v) || 1)}, minmax(0, 1fr))` : '') }), N('Gap', 'gap', { min: 0 })), ...more('layout', [cascaded(n, 'grid-template-columns') && !count, 'tracks', prop('Tracks', 'grid-template-columns', text({ value: ownStyle(n, 'grid-template-columns'), ph: 'e.g. 2fr 1fr', mono: true, set: (v) => setStyle('grid-template-columns', v) }))], [has('align-items'), 'align', prop('Align', 'align-items', SEL('align-items', [['stretch', 'Stretch'], ['start', 'Top'], ['center', 'Centre'], ['end', 'Bottom']]))])] : null,
   ]);
 }
 const LINES = [['left', 'align-start-vertical', 'Left (Alt A)'], ['centre', 'align-center-vertical', 'Centre across (Alt H)'], ['right', 'align-end-vertical', 'Right (Alt D)'], ['top', 'align-start-horizontal', 'Top (Alt W)'], ['middle', 'align-center-horizontal', 'Middle (Alt V)'], ['bottom', 'align-end-horizontal', 'Bottom (Alt S)'], ['fill', 'maximize', 'Fill']];
@@ -146,7 +200,7 @@ function lineUp(n, p, loose) {
 let link = true;
 function spacing() {
   const group = (name) => h('div', { class: 'sp' }, h('span', { class: 'lb' }, name === 'padding' ? 'Inside' : 'Outside'), h('div', { class: 'sp4' }, ['top', 'right', 'bottom', 'left'].map((s) => N({ top: '↑', right: '→', bottom: '↓', left: '←' }[s], `${name}-${s}`, { min: name === 'padding' ? 0 : -Infinity, set: (v) => { const opp = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' }[s]; setStyles({ [`${name}-${s}`]: v, ...(link && name === 'padding' ? { [`${name}-${opp}`]: v } : {}) }); } }))));
-  return [group('padding'), group('margin'), row('Mirror sides', toggle({ value: link, label: 'Mirror inside spacing on opposite sides', set: (v) => { link = v; draw(); } }))];
+  return [group('padding'), ...more('space', [has('margin-top', 'margin-right', 'margin-bottom', 'margin-left'), 'outside', group('margin')], [!link, 'mirror sides', row('Mirror sides', toggle({ value: link, label: 'Mirror inside spacing on opposite sides', set: (v) => { link = v; draw(); } }))])];
 }
 function fillText(n) {
   const on = cascaded(n, 'background-clip') === 'text';
@@ -160,19 +214,18 @@ function fill(n) {
     prop('Colour', 'background-color', COL('background-color')),
     row('Over it', select({ value: kind === 'color' ? '' : kind, ph: 'Nothing', options: [['gradient', 'Gradient'], ['image', 'Image']], set: async (v) => { if (!v) return setStyles({ 'background-image': '', 'background-size': '', 'background-position': '' }); if (v === 'gradient') return setStyle('background-image', 'linear-gradient(135deg, var(--accent) 0%, var(--ink) 100%)'); const a = await pickAsset('images'); if (a) setStyles({ 'background-image': `url("${a}")`, 'background-size': 'cover', 'background-position': 'center' }); else draw(); } })),
     kind === 'gradient' ? gradient({ value: img, set: (v) => setStyle('background-image', v) }) : null,
-    kind === 'image' ? [row('Image', h('button', { class: 'in', onclick: async () => { const a = await pickAsset('images'); if (a) setStyle('background-image', `url("${a}")`); } }, url?.split('/').pop() || 'Choose')), prop('Size', 'background-size', SEL('background-size', [['cover', 'Fill'], ['contain', 'Fit'], ['auto', 'Original']])), prop('Place', 'background-position', SEL('background-position', ['center', 'top', 'bottom', 'left', 'right'].map((x) => [x, x[0].toUpperCase() + x.slice(1)]))), prop('Tile', 'background-repeat', SEL('background-repeat', [['no-repeat', 'Once'], ['repeat', 'Repeat']])), prop('Scroll', 'background-attachment', SEL('background-attachment', [['scroll', 'With the page'], ['fixed', 'Stay fixed']]))] : null,
-    M.isContainer(n) ? [
+    kind === 'image' ? [row('Image', h('button', { class: 'in', onclick: async () => { const a = await pickAsset('images'); if (a) setStyle('background-image', `url("${a}")`); } }, url?.split('/').pop() || 'Choose')), prop('Size', 'background-size', SEL('background-size', [['cover', 'Fill'], ['contain', 'Fit'], ['auto', 'Original']])), prop('Place', 'background-position', SEL('background-position', ['center', 'top', 'bottom', 'left', 'right'].map((x) => [x, SAY(x)]))), prop('Tile', 'background-repeat', SEL('background-repeat', [['no-repeat', 'Once'], ['repeat', 'Repeat']])), prop('Scroll', 'background-attachment', SEL('background-attachment', [['scroll', 'With the page'], ['fixed', 'Stay fixed']]))] : null,
+    M.isContainer(n) ? more('fill', [sh, 'live shader', [
       row('Live shader', select({ value: sh?.type || '', ph: 'None', options: SHADERS, set: (v) => st.setFx('shader', v ? { colors: ['#0b1020', '#2f6bff', '#ff5c8a', '#ffd166'], speed: 1, scale: 1, grain: 0.04, mouse: true, ...sh, type: v } : null) })),
-      sh ? [h('div', { class: 'four' }, [0, 1, 2, 3].map((i) => color({ value: sh.colors[i], clear: false, set: (v) => st.edit((x) => { x.fx.shader.colors[i] = v; }, `sh${i}`) }))), fxRange('shader', 'Speed', 'speed', 0, 4, 1), fxRange('shader', 'Zoom', 'scale', 0.2, 4, 1), fxRange('shader', 'Grain', 'grain', 0, 0.3, 0.04), row('Follow pointer', toggle({ value: sh.mouse !== false, label: 'Follow pointer', set: (v) => st.edit((x) => { x.fx.shader.mouse = v; }) }))] : null,
-      row('Particles', select({ value: pt?.type || '', ph: 'None', options: [['network', 'Connected dots'], ['fireflies', 'Fireflies'], ['snow', 'Snow'], ['rise', 'Rising embers'], ['confetti', 'Confetti']], set: (v) => st.setFx('particles', v ? { count: 80, size: 2, speed: 1, color: '#ffffff', ...pt, type: v } : null) })),
-      pt ? [row('Colour', color({ value: pt.color, clear: false, set: (v) => st.edit((x) => { x.fx.particles.color = v; }, 'ptc') })), fxRange('particles', 'Amount', 'count', 5, 300, 80, 1), fxRange('particles', 'Size', 'size', 0.5, 12, 2), fxRange('particles', 'Speed', 'speed', 0, 5, 1)] : null,
-    ] : null,
+      sh ? [h('div', { class: 'four' }, [0, 1, 2, 3].map((i) => color({ value: sh.colors[i], clear: false, set: (v) => st.edit((x) => { x.fx.shader.colors[i] = v; }, `sh${i}`) }))), fxRange('shader', 'Speed', 'speed', 0, 4, 1), fxRange('shader', 'Zoom', 'scale', 0.2, 4, 1), fxRange('shader', 'Grain', 'grain', 0, 0.3, 0.04), row('Follow pointer', toggle({ value: sh.mouse !== false, label: 'Follow pointer', set: (v) => st.edit((x) => { x.fx.shader.mouse = v; }) }))] : null]],
+      [pt, 'particles', [      row('Particles', select({ value: pt?.type || '', ph: 'None', options: [['network', 'Connected dots'], ['fireflies', 'Fireflies'], ['snow', 'Snow'], ['rise', 'Rising embers'], ['confetti', 'Confetti']], set: (v) => st.setFx('particles', v ? { count: 80, size: 2, speed: 1, color: '#ffffff', ...pt, type: v } : null) })),
+      pt ? [row('Colour', color({ value: pt.color, clear: false, set: (v) => st.edit((x) => { x.fx.particles.color = v; }, 'ptc') })), fxRange('particles', 'Amount', 'count', 5, 300, 80, 1), fxRange('particles', 'Size', 'size', 0.5, 12, 2), fxRange('particles', 'Speed', 'speed', 0, 5, 1)] : null]]) : null,
   ];
 }
 const SHADERS = [['mesh', 'Soft gradient'], ['aurora', 'Aurora'], ['liquid', 'Liquid'], ['waves', 'Light waves'], ['grid', 'Reactive dots'], ['stars', 'Star flight'], ['halftone', 'Halftone'], ['ripple', 'Ripple']];
 function moreCss(n) {
   const cur = n.styles[st.styleKey()] || {};
-  const known = /^(width|height|min-|max-|aspect|object-fit|overflow$|position|top|left|right|bottom|z-index|padding|margin|font-|line-height|letter|color$|text-(align|decoration|transform)|background|border-(radius|width|style|color)|opacity|box-shadow|filter|backdrop|mix-blend|clip-path|rotate|scale|translate|transform|display|flex-(direction|wrap|grow|shrink)|gap|justify-content|align-(items|self)|grid-(column|row|template-columns)$)/;
+  const known = /^(width|height|min-|max-|aspect|object-fit|overflow$|position|top|left|right|bottom|z-index|padding|margin|font-|line-height|letter|color$|text-(align|decoration|transform)|mask-image$|background|border-(radius|width|style|color)|opacity|box-shadow|filter|backdrop|mix-blend|clip-path|rotate|scale|translate|transform|display|flex-(direction|wrap|grow|shrink)|gap|justify-content|align-(items|self)|grid-(column|row|template-columns)$)/;
   const add = h('input', { class: 'in mono', placeholder: 'property: value', spellcheck: false, 'aria-label': 'Add a CSS property', onkeydown: (e) => { if (e.key !== 'Enter') return; const [p, ...v] = add.value.split(':'); if (!v.length) return; const val = v.join(':').replace(/;\s*$/, '').trim(); if (!CSS.supports(p.trim(), val)) return toast(`The browser doesn't recognise "${add.value}".`); add.blur(); setStyle(p.trim(), val); } });
   return [...Object.entries(cur).filter(([k]) => !known.test(k)).map(([k, v]) => h('div', { class: 'row' }, h('span', { class: 'lb mono', title: k }, k), h('div', { class: 'ct' }, text({ value: v, mono: true, set: (x) => setStyle(k, x) }), iconBtn('x', `Remove ${k}`, () => setStyle(k, ''), { size: 13 })))), add];
 }
@@ -207,15 +260,9 @@ function motion(n, isRoot) {
   const f = n.fx;
   const simple = (key, title, on, body) => section(`m-${key}`, title, f[key] ? body : [], toggle({ value: !!f[key], label: title, set: (v) => st.setFx(key, v ? clone(on) : null) }));
   return [
-    section('keys', 'Keyframe animations', [
-      ...(n.anims || []).map((a) => h('div', { class: `animrow ${a.id === state.timeline.animId && state.timeline.open ? 'on' : ''}` },
-        h('button', { class: 'grow', onclick: () => { Object.assign(state.timeline, { open: true, animId: a.id, time: 0, key: null }); st.emit('timeline'); } }, icon('diamond', 13), h('span', {}, a.name), h('small', {}, { load: 'On load', view: 'In view', hover: 'On hover', click: 'On click', scroll: 'With scroll' }[a.trigger])),
-        iconBtn('trash-2', `Delete ${a.name}`, () => { st.commit(() => { n.anims = n.anims.filter((x) => x !== a); }); if (state.timeline.animId === a.id) { state.timeline.animId = n.anims[0]?.id || null; st.emit('timeline'); } }, { size: 14 }))),
-      h('div', { class: 'cols' }, h('button', { class: 'btn small', onclick: () => st.addAnim() }, icon('plus', 14), 'New'), h('button', { class: 'btn small', onclick: (e) => menu(e.currentTarget, PRESETS.map(([name, p]) => [name, () => st.addAnim({ name, ...p })])) }, 'From preset')),
-    ]),
     isRoot ? null : section('m-reveal', 'Appear on scroll', [
       row('Effect', select({ value: f.reveal?.type || '', ph: 'None', options: [['fade', 'Fade'], ['fade-up', 'Rise'], ['fade-down', 'Drop'], ['fade-left', 'From right'], ['fade-right', 'From left'], ['zoom-in', 'Grow'], ['zoom-out', 'Settle'], ['blur', 'Focus'], ['flip', 'Flip up'], ['swing', 'Swing open'], ['wipe-up', 'Wipe up'], ['wipe-right', 'Wipe across'], ['iris', 'Iris']], set: (v) => { st.setFx('reveal', v ? { duration: 800, delay: 0, ...f.reveal, type: v } : null); if (v) requestAnimationFrame(() => playOnce(n.id, 'reveal')); } })),
-      f.reveal ? [fxRange('reveal', 'Time', 'duration', 100, 3000, 800, 50, 'ms'), fxRange('reveal', 'Wait', 'delay', 0, 2000, 0, 50, 'ms'), M.isContainer(n) ? fxRange('reveal', 'One by one', 'stagger', 0, 400, 0, 10, 'ms') : null, fxToggle('reveal', 'Every time', 'repeat')] : null,
+      f.reveal ? [fxRange('reveal', 'Time', 'duration', 100, 3000, 800, 50, 'ms'), fxRange('reveal', 'Wait', 'delay', 0, 2000, 0, 50, 'ms'), M.isContainer(n) ? fxRange('reveal', 'One by one', 'stagger', 0, 400, 0, 10, 'ms') : null, fxToggle('reveal', 'Every time', 'repeat')] : h('p', { class: 'hint' }, 'The quickest way to bring something in as people reach it.'),
     ], f.reveal ? replay('reveal') : null),
     M.isText(n) ? section('m-text', 'Text animation', [
       row('Effect', select({ value: f.text ? (f.text.scrub ? 'scrub' : f.text.effect || 'rise') : '', ph: 'None', options: [['rise', 'Rise'], ['drop', 'Drop and bounce'], ['spring', 'Spring in'], ['blur', 'Focus in'], ['flip', 'Flip'], ['slide', 'Slide in'], ['twist', 'Twist'], ['fade', 'Fade'], ['wave', 'Wave (loops)'], ['type', 'Typewriter'], ['scramble', 'Scramble'], ['scrub', 'Light up with scroll']], set: (v) => { st.setFx('text', v ? { by: 'words', stagger: 45, duration: 900, ...f.text, effect: v === 'scrub' ? 'fade' : v, scrub: v === 'scrub' } : null); if (v && v !== 'scrub') requestAnimationFrame(() => playOnce(n.id, 'text')); } })),
@@ -229,6 +276,13 @@ function motion(n, isRoot) {
       }),
       f.scroll ? fxRange('scroll', 'Tightness', 'smooth', 0.02, 1, 0.12) : h('p', { class: 'hint' }, 'In is the value as the element enters the screen, Out as it leaves.'),
     ], h('button', { class: 'link', onclick: () => st.setFx('scroll', { y: [80, -80] }) }, 'Parallax')),
+    section('keys', 'Keyframe animations', [
+      ...(n.anims || []).map((a) => h('div', { class: `animrow ${a.id === state.timeline.animId && state.timeline.open ? 'on' : ''}` },
+        h('button', { class: 'grow', onclick: () => { Object.assign(state.timeline, { open: true, animId: a.id, time: 0, key: null }); st.emit('timeline'); } }, icon('diamond', 13), h('span', {}, a.name), h('small', {}, { load: 'On load', view: 'When seen', hover: 'On hover', click: 'On click', scroll: 'With scroll' }[a.trigger])),
+        iconBtn('trash-2', `Delete ${a.name}`, () => { st.commit(() => { n.anims = n.anims.filter((x) => x !== a); }); if (state.timeline.animId === a.id) { state.timeline.animId = n.anims[0]?.id || null; st.emit('timeline'); } }, { size: 14 }))),
+      h('div', { class: 'cols' }, h('button', { class: 'btn small', onclick: () => st.addAnim() }, icon('plus', 14), 'New'), h('button', { class: 'btn small', onclick: (e) => popover(e.currentTarget, h('div', { class: 'mvs inpop' }, gallery(closePopover)), { width: 372, side: 'left' }) }, 'From preset')),
+      n.anims?.length ? null : h('p', { class: 'hint' }, 'For full control over when and how things move. Pick a preset to start from, or New for an empty one.'),
+    ]),
     isRoot ? null : simple('tilt', 'Tilt towards pointer', { max: 12, glare: true }, [fxRange('tilt', 'Angle', 'max', 2, 40, 12, 1, '°'), fxToggle('tilt', 'Shine', 'glare')]),
     isRoot ? null : simple('magnetic', 'Magnetic', { strength: 0.35 }, [fxRange('magnetic', 'Pull', 'strength', 0.05, 1, 0.35)]),
     isRoot ? null : simple('pointer', 'Drift with pointer', { depth: 20 }, [fxRange('pointer', 'Depth', 'depth', -120, 120, 20, 1, 'px')]),
@@ -246,20 +300,6 @@ function actions(n) {
   if (!n.actions?.length) return [h('p', { class: 'hint' }, 'Show, hide, scroll to or animate any element with a click.')];
   return n.actions.map((a, i) => h('div', { class: 'actrow' }, select({ value: a.do, options: [['toggle', 'Show or hide'], ['show', 'Show'], ['hide', 'Hide'], ['play', 'Play click animation'], ['scroll', 'Scroll to'], ['class', 'Toggle a class'], ['pick', 'Make it the active one']], set: (v) => st.edit((x) => { x.actions[i].do = v; }) }), select({ value: a.target, ph: 'This element', options: all, set: (v) => st.edit((x) => { x.actions[i].target = v; }) }), a.do === 'class' || a.do === 'pick' ? text({ value: a.value, ph: 'is-active', set: (v) => st.edit((x) => { x.actions[i].value = v; }) }) : null, iconBtn('x', 'Remove action', () => st.edit((x) => { x.actions.splice(i, 1); }), { size: 13 })));
 }
-const K = (...a) => a.map(([t, v, e]) => ({ t, v, ...(e ? { e } : {}) }));
-const PRESETS = [
-  ['Float', { trigger: 'load', loop: 'infinite', direction: 'alternate', duration: 2400, ease: 'inout', tracks: { translate: K([0, '0px 0px'], [2400, '0px -18px']) } }],
-  ['Pulse', { trigger: 'load', loop: 'infinite', duration: 1600, ease: 'inout', tracks: { scale: K([0, '1'], [800, '1.06'], [1600, '1']) } }],
-  ['Spin', { trigger: 'load', loop: 'infinite', duration: 8000, ease: 'linear', tracks: { rotate: K([0, '0deg'], [8000, '360deg']) } }],
-  ['Shake', { trigger: 'click', duration: 500, ease: 'smooth', tracks: { translate: K([0, '0px 0px'], [100, '-9px 0px'], [200, '8px 0px'], [300, '-6px 0px'], [400, '4px 0px'], [500, '0px 0px']) } }],
-  ['Pop', { trigger: 'view', duration: 900, ease: 'spring', tracks: { scale: K([0, '0'], [900, '1']), opacity: K([0, '0', 'linear'], [150, '1']) } }],
-  ['Drop in', { trigger: 'view', duration: 1100, ease: 'bouncy', tracks: { translate: K([0, '0px -220px'], [1100, '0px 0px']), opacity: K([0, '0', 'linear'], [200, '1']) } }],
-  ['Colour cycle', { trigger: 'load', loop: 'infinite', duration: 6000, ease: 'linear', tracks: { filter: K([0, 'hue-rotate(0deg)'], [6000, 'hue-rotate(360deg)']) } }],
-  ['Scroll spin', { trigger: 'scroll', duration: 1000, ease: 'linear', tracks: { rotate: K([0, '-90deg'], [1000, '90deg']) } }],
-  ['Unfold with scroll', { trigger: 'scroll', duration: 1000, ease: 'linear', tracks: { 'clip-path': K([0, 'inset(30% 30% 30% 30%)'], [500, 'inset(0% 0% 0% 0%)']) } }],
-  ['Wobble on hover', { trigger: 'hover', duration: 600, ease: 'smooth', tracks: { rotate: K([0, '0deg'], [150, '-4deg'], [300, '3deg'], [450, '-2deg'], [600, '0deg']) } }],
-];
-
 function settings(n, isRoot) { return isRoot ? pageSettings() : [componentPart(n), typeSettings(n), linkSettings(n), general(n)]; }
 function componentPart(n) {
   const path = M.pathTo(root(), n.id), top = C.copyOf(path), def = top && C.defOf(state.project, top.comp);

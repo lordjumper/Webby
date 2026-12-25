@@ -113,13 +113,14 @@
     let anims = null;
     return onScroll(() => {
       if (!anims) {
-        anims = el.getAnimations().filter((a) => names.includes(a.animationName));
+        anims = el.getAnimations({ subtree: true }).filter((a) => names.includes(a.animationName));
         if (!anims.length) anims = null;
       }
+      // when it's shared out one after another, the last one finishes at the end
+      const all = Math.max(0, ...(anims || []).map((a) => a.effect.getComputedTiming().endTime));
       (anims || []).forEach((a) => {
-        const end = a.effect.getComputedTiming().endTime;
         a.pause();
-        a.currentTime = progressOf(el) * end * 0.9999;
+        a.currentTime = Math.min(progressOf(el) * all, a.effect.getComputedTiming().endTime) * 0.9999;
       });
     });
   };
@@ -389,6 +390,88 @@
       s.style.opacity = 1;
       s.style.background = `radial-gradient(${size}px circle at ${e.clientX - r.left}px ${e.clientY - r.top}px, ${color}, transparent 70%)`;
     }, () => { s.style.opacity = 0; });
+  };
+  // Glass bends what's behind it. A picture holds which way each point bends, and the browser moves the page behind by it.
+  // Only Chromium browsers can do that to a backdrop; others get the plain blur from the stylesheet.
+  const BENDS = !!navigator.userAgentData || /Chrome\//.test(navigator.userAgent);
+  let glassBox = null, glassCount = 0;
+  // distance from every point inside the shape to its edge
+  function edgeDistance(inside, w, h) {
+    const FAR = 1e9, d = new Float32Array(w * h), n = Math.max(w, h) + 2, f = new Float32Array(n), v = new Int32Array(n), z = new Float32Array(n + 1);
+    for (let i = 0; i < d.length; i++) d[i] = inside[i] ? FAR : 0;
+    const line = (at, step, len) => {
+      f[0] = 0; f[len + 1] = 0; for (let i = 0; i < len; i++) f[i + 1] = d[at + i * step];
+      let k = 0; v[0] = 0; z[0] = -FAR; z[1] = FAR;
+      for (let q = 1; q < len + 2; q++) {
+        let s; do { const p = v[k]; s = (f[q] + q * q - f[p] - p * p) / (2 * q - 2 * p); } while (s <= z[k] && --k > -1);
+        k++; v[k] = q; z[k] = s; z[k + 1] = FAR;
+      }
+      k = 0; for (let q = 1; q <= len; q++) { while (z[k + 1] < q) k++; d[at + (q - 1) * step] = (q - v[k]) * (q - v[k]) + f[v[k]]; }
+    };
+    for (let x = 0; x < w; x++) line(x, w, h);
+    for (let y = 0; y < h; y++) line(y * w, 1, w);
+    for (let i = 0; i < d.length; i++) d[i] = Math.sqrt(d[i]);
+    return d;
+  }
+  function glassPictures(cs, W, H, o) {
+    const s = Math.min(1, (o.type === 'blocks' ? 900 : 420) / Math.max(W, H)), w = Math.max(2, Math.round(W * s)), h = Math.max(2, Math.round(H * s));
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true });
+    const unit = (v, full) => (/%/.test(v) ? parseFloat(v) / 100 * full : parseFloat(v) || 0), poly = /^polygon\((?:evenodd,|nonzero,)?(.*)\)$/.exec(cs.clipPath || '');
+    g.scale(w / W, h / H); g.beginPath();
+    if (poly) poly[1].split(',').forEach((p) => { const [x, y] = p.trim().split(/\s+/); g.lineTo(unit(x, W), unit(y, H)); });
+    else {
+      const r = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map((k) => { const [x, y] = cs[`border${k}Radius`].split(' '); return { x: unit(x, W), y: unit(y || x, H) }; });
+      g.roundRect(0, 0, W, H, r);
+    }
+    g.fill(); const px = g.getImageData(0, 0, w, h).data, inside = new Uint8Array(w * h); for (let i = 0; i < inside.length; i++) inside[i] = px[i * 4 + 3] > 127 ? 1 : 0;
+    const d = edgeDistance(inside, w, h), band = Math.max(2, Math.min(o.edge * s, Math.min(w, h) / 2)), height = new Float32Array(w * h), dome = (t) => Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t)));
+    for (let i = 0; i < d.length; i++) height[i] = dome(clamp(d[i] / band));
+    // drops sit on the glass at random, always in the same places
+    const drops = []; let seed = 7; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647, size = Math.max(4, o.size);
+    if (o.type === 'drops') for (let i = 0, n = Math.min(260, (W * H) / (size * size) * 0.9); i < n; i++) { const r = size * (0.12 + rand() * rand() * 0.55), x = rand() * W, y = rand() * H; if (!drops.some((q) => Math.hypot(q.x - x, q.y - y) < q.r + r)) drops.push({ x, y, r }); }
+    const map = g.createImageData(w, h), shine = g.createImageData(w, h), at = (x, y) => height[clamp(y, 0, h - 1) * w + clamp(x, 0, w - 1)], P = Math.PI * 2;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x, X = (x + 0.5) / s, Y = (y + 0.5) / s, t = clamp(d[i] / band);
+      let nx = 0, ny = 0; for (let k = 1; k < 3; k++) { nx += (at(x + k, y) - at(x - k, y)) / k; ny += (at(x, y + k) - at(x, y - k)) / k; }
+      const len = Math.hypot(nx, ny) || 1, ux = nx / len, uy = ny / len, rim = t < 1 && inside[i] ? 1 - dome(t) : 0; let vx = 0, vy = 0, light = rim, lx = ux, ly = uy;
+      if (o.type === 'liquid') { vx = ux * rim; vy = uy * rim; }
+      else if (o.type === 'bubble') { const m = Math.max(W, H) / 2; vx = ((W / 2 - X) / m) * 0.75 + ux * rim * 0.25; vy = ((H / 2 - Y) / m) * 0.75 + uy * rim * 0.25; }
+      else if (o.type === 'ribbed') { const u = ((X / size) % 1) * 2 - 1; vx = -u; light = Math.max(rim * 0.7, Math.abs(u) ** 6 * 0.45); if (light > rim * 0.7) { lx = -u; ly = -0.4; } }
+      else if (o.type === 'wavy') { vx = Math.sin((Y / size) * P + Math.sin((X / size) * P * 0.6) * 1.4); vy = Math.cos((X / size) * P * 0.8 + Math.sin((Y / size) * P * 0.7) * 1.2); light = Math.max(rim, clamp(vx * vy) ** 3 * 0.5); if (light > rim) { lx = 0.7; ly = 0.7; } }
+      else if (o.type === 'blocks') { vx = (Math.floor(X / size) + 0.5 - X / size) * 2; vy = (Math.floor(Y / size) + 0.5 - Y / size) * 2; }
+      else if (o.type === 'drops') { light = rim * 0.6; for (const q of drops) { const a = (X - q.x) / q.r, b = (Y - q.y) / q.r, m = a * a + b * b; if (m < 1) { vx = -a; vy = -b; light = m ** 2.5; lx = -a; ly = -b; break; } } }
+      map.data[i * 4] = 127.5 + vx * 127; map.data[i * 4 + 1] = 127.5 + vy * 127; map.data[i * 4 + 2] = 0; map.data[i * 4 + 3] = 255;
+      // lit from the top left, with a weaker glow opposite
+      const face = lx * 0.6 + ly * 0.8; shine.data[i * 4] = shine.data[i * 4 + 1] = shine.data[i * 4 + 2] = 255; shine.data[i * 4 + 3] = inside[i] ? 255 * o.shine * clamp(light ** 1.7 * (0.15 + 0.85 * Math.abs(face) ** 2 * (face > 0 ? 1 : 0.6)) + (d[i] / s < 1.8 ? 0.2 + 0.55 * Math.abs(ux * 0.6 + uy * 0.8) : 0)) : 0;
+    }
+    const out = (img) => { g.putImageData(img, 0, 0); return c.toDataURL(); };
+    return { map: out(map), shine: o.shine ? out(shine) : '' };
+  }
+  const GLASS = { frosted: { blur: 14, bend: 0, edge: 14, size: 40 }, liquid: { blur: 2, bend: 46, edge: 34, size: 40 }, bubble: { blur: 0, bend: 60, edge: 40, size: 40 }, ribbed: { blur: 2, bend: 26, edge: 10, size: 26 }, wavy: { blur: 1, bend: 14, edge: 16, size: 90 }, drops: { blur: 5, bend: 40, edge: 12, size: 46 }, blocks: { blur: 3, bend: 0, edge: 10, size: 22 } };
+  features.glass = (el) => {
+    const raw = opts(el, 'glass'), type = Object.hasOwn(GLASS, raw.type) ? raw.type : 'liquid', num = (k, def, lo, hi) => clamp(Number.isFinite(+raw[k]) && raw[k] !== undefined ? +raw[k] : def, lo, hi), D = GLASS[type];
+    const o = { type, blur: num('blur', D.blur, 0, 60), bend: num('bend', D.bend, 0, 300), edge: num('edge', D.edge, 2, 200), size: num('size', D.size, 6, 400), shine: num('shine', 0.7, 0, 1), fringe: num('fringe', type === 'liquid' ? 0.15 : 0, 0, 1), rich: num('rich', 1.3, 0, 3) };
+    const id = `w-glass-${++glassCount}`; let filter = null, timer = 0, was = '';
+    const draw = () => {
+      const W = el.offsetWidth, H = el.offsetHeight; if (!W || !H) return;
+      if (was === `${W}x${H}`) return; was = `${W}x${H}`;
+      el.style.backgroundImage = el.style.backgroundSize = el.style.backgroundPosition = el.style.backgroundRepeat = el.style.backgroundOrigin = '';
+      const cs = getComputedStyle(el), pic = glassPictures(cs, W, H, o), soft = `blur(${o.blur}px) saturate(${o.rich})`;
+      if (BENDS && type !== 'frosted') {
+        if (!glassBox || !glassBox.isConnected) { glassBox = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); glassBox.setAttribute('aria-hidden', 'true'); glassBox.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;pointer-events:none'; document.body.append(glassBox); }
+        const push = (type === 'blocks' ? o.size / 2 : o.bend) * 2, moved = (scale, out, only) => `<feDisplacementMap in="soft" in2="map" scale="${scale}" xChannelSelector="R" yChannelSelector="G" result="${out}"/>${only ? `<feColorMatrix in="${out}" values="${[0, 1, 2].map((k) => [0, 1, 2, 3, 4].map((j) => (j === k && k === only - 1 ? 1 : 0)).join(' ')).join(' ')} 0 0 0 1 0" result="${out}"/>` : ''}`;
+        filter?.remove(); filter = document.createElementNS('http://www.w3.org/2000/svg', 'filter');
+        for (const [k, v] of Object.entries({ id, x: 0, y: 0, width: W, height: H, filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' })) filter.setAttribute(k, v);
+        filter.innerHTML = `<feImage href="${pic.map}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" result="map"/><feGaussianBlur in="SourceGraphic" stdDeviation="${o.blur}" result="soft"/>${o.fringe ? `${moved(push * (1 + o.fringe * 0.4), 'r', 1)}${moved(push, 'g', 2)}${moved(push * (1 - o.fringe * 0.4), 'b', 3)}<feBlend in="r" in2="g" mode="screen" result="rg"/><feBlend in="rg" in2="b" mode="screen"/>` : moved(push, 'all')}`;
+        glassBox.append(filter); el.style.backdropFilter = `url(#${id}) saturate(${o.rich})`;
+      } else { el.style.setProperty('-webkit-backdrop-filter', soft); el.style.backdropFilter = soft; }
+      if (pic.shine && cs.backgroundClip !== 'text') {
+        const more = (v) => (cs.backgroundImage === 'none' ? '' : `, ${v}`);
+        Object.assign(el.style, { backgroundImage: `url("${pic.shine}")${more(cs.backgroundImage)}`, backgroundSize: `100% 100%${more(cs.backgroundSize)}`, backgroundPosition: `0 0${more(cs.backgroundPosition)}`, backgroundRepeat: `no-repeat${more(cs.backgroundRepeat)}`, backgroundOrigin: `border-box${more(cs.backgroundOrigin)}` });
+      }
+    };
+    const watch = new ResizeObserver(() => { clearTimeout(timer); timer = setTimeout(draw, was ? 120 : 0); }); watch.observe(el); draw();
+    return () => { watch.disconnect(); clearTimeout(timer); filter?.remove(); for (const k of ['background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'backdrop-filter', '-webkit-backdrop-filter']) el.style.removeProperty(k); };
   };
   let follower = null;
   // one shape follows the pointer; the page sets how it looks and elements can change it while hovered

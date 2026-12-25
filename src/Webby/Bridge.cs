@@ -113,6 +113,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
                 {
                     ["theme"] = Settings["theme"]?.DeepClone(), ["dark"] = IsDark(), ["recent"] = new JsonArray(recent),
                     ["projectsDir"] = DefaultProjectsDir, ["open"] = arg, ["prefs"] = Settings["prefs"]?.DeepClone(),
+                    ["test"] = Quiet.Testing && Environment.GetEnvironmentVariable("WEBBY_TEST_GUIDE") is null,
                 };
             case "app.theme":
                 Settings["theme"] = S("theme"); SaveSettings(); window.ApplyTheme(IsDark());

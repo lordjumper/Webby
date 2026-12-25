@@ -61,14 +61,19 @@ export function translateDialog(code = state.lang || langsOf(state.project)[0]?.
   dialog('Translate', [tools, h('p', { class: 'hint' }, 'Anything left empty shows in the main language.'), list], [['Done', () => { pr.pages.forEach((p) => { if (p.tr) for (const k of Object.keys(p.tr)) if (!Object.keys(p.tr[k]).length) delete p.tr[k]; }); }, 'primary']], { width: 820 });
 }
 
+// what's worth fixing before the site goes out; the slower checks join in when they're done
+export function warnBox(quick, more, leave, all) {
+  const box = h('div', { class: 'warns' }), draw = (l, busy) => { box.hidden = !busy && !l.length; box.replaceChildren(...[l.length ? h('strong', {}, `${l.length} thing${l.length > 1 ? 's' : ''} to look at first`) : null, ...l.slice(0, 4).map(([t, go]) => h('button', { onclick: () => { leave(); go(); } }, t)), l.length > 4 ? h('button', { class: 'warnall', onclick: () => { leave(); all(); } }, `See all ${l.length}`) : null, busy ? h('small', { class: 'chk-busy' }, h('i'), 'Checking every page…') : null].filter(Boolean)); };
+  draw(quick, true); more().then((l) => draw([...quick, ...l.map((x) => [x.text, x.go])], false), () => draw(quick, false)); return box;
+}
 const HOSTS = { vercel: 'Vercel', netlify: 'Netlify' };
-export async function publishDialog({ checks, prefs, keepPrefs }) {
+export async function publishDialog({ checks, more, all, prefs, keepPrefs }) {
   let info = await call('publish.info'), host = info[prefs.host]?.connected ? prefs.host : Object.keys(HOSTS).find((k) => info[k].connected) || prefs.host || 'vercel', busy = false, close = () => {};
   const body = h('div', { class: 'pub' }), pr = state.project, d = dataOf(pr), needs = Object.keys(envNeeds(pr));
   let name = slug(pr.name).slice(0, 50) || 'my-site';
-  const fail = (e) => toast(e.message || String(e));
+  const fail = (e) => toast(e.message || String(e)), warn = warnBox(checks(), more, () => close(), all);
   const draw = () => {
-    const me = info[host], site = me.site, warn = checks();
+    const me = info[host], site = me.site;
     body.replaceChildren(
       h('div', { class: 'seg wide' }, Object.entries(HOSTS).map(([k, l]) => h('button', { class: host === k ? 'on' : '', disabled: busy, onclick: () => { host = k; draw(); } }, l))),
       ...(!me.connected ? [h('p', {}, `Connect your own ${HOSTS[host]} account and Webby will put the site there. The access token is encrypted by Windows, and stays out of your project and your site.`), h('button', { class: 'btn primary', onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { info = await call('key.connect', { service: host }); } catch (x) { fail(x); } b.disabled = false; draw(); } }, icon('key-round', 15), `Connect to ${HOSTS[host]}`)] : [
@@ -76,7 +81,7 @@ export async function publishDialog({ checks, prefs, keepPrefs }) {
         site ? row('Site', h('span', { class: 'grow clip', title: site.url || site.name }, (site.url || site.name).replace('https://', '')), h('button', { class: 'btn small', onclick: async () => { info = await call('publish.unlink', { host }); draw(); } }, 'Use another'))
           : row('Site name', text({ value: name, mono: true, live: true, set: (v) => { name = v; } })),
         h('p', { class: 'hint' }, site ? 'This replaces what is online now.' : `Your site will be at ${host === 'vercel' ? 'a vercel.app' : 'a netlify.app'} address. You can add your own on ${HOSTS[host]}.`),
-        warn.length ? h('div', { class: 'warns' }, h('strong', {}, `${warn.length} thing${warn.length > 1 ? 's' : ''} to look at first`), warn.slice(0, 4).map(([t, go]) => h('button', { onclick: () => { close(); go(); } }, t)), warn.length > 4 ? h('small', {}, `and ${warn.length - 4} more`) : null) : null,
+        warn,
         h('div', { class: 'pub-go' }, icon('globe', 16), h('span', {}, 'Publishing makes the site public. Anyone with the address can open it.')),
       ]));
   };

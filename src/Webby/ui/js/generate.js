@@ -1,4 +1,5 @@
 import { collapse, slug, esc } from './util.js';
+import { tracksOf, inside, turn } from './motion.js';
 import { TYPES, walk } from './model.js';
 import { langsOf, langName, isRtl, liveAttrs } from './output.js';
 
@@ -83,6 +84,7 @@ const FEATURE_CSS = {
   reveal: `.js [data-reveal]:not(.is-revealed) { opacity: 0; }`,
   text: `.js [data-text]:not(.is-revealed) { opacity: 0; }`,
   shader: FILL, particles: FILL,
+  glass: `[data-glass] { -webkit-backdrop-filter: blur(12px) saturate(1.3); backdrop-filter: blur(12px) saturate(1.3); }`,
   spotlight: `${FILL}
 .w-spot { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; opacity: 0; transition: opacity .4s; }`,
   tilt: `[data-tilt] { transform-style: preserve-3d; }
@@ -214,31 +216,34 @@ function block(sel, styles, prefix, indent = '') {
 }
 const reindent = (css, pad) => css.trim().split('\n').map((l) => pad + l).join('\n');
 
-function animCss(node, sel) {
-  let out = '';
-  const by = { load: [], view: [], scroll: [], hover: [], click: [] };
-  for (const a of node.anims || []) {
-    for (const [prop, keys] of Object.entries(a.tracks)) {
-      if (!keys.length) continue;
-      const name = `${node.cls}-${slug(a.name) || 'anim'}-${slug(prop)}`;
-      out += `@keyframes ${name} {\n${[...keys].sort((x, y) => x.t - y.t).map((k) => `  ${+((k.t / a.duration) * 100).toFixed(2)}% { ${prop}: ${k.v}; animation-timing-function: ${ease(k.e || a.ease)}; }`).join('\n')}\n}\n`;
-      by[a.trigger].push({ css: `${name} ${a.duration}ms linear ${a.trigger === 'scroll' ? 0 : a.delay || 0}ms ${a.trigger === 'scroll' ? 1 : a.loop || 1} ${a.direction || 'normal'} both`, state: a.trigger === 'view' ? 'var(--play, running)' : a.trigger === 'scroll' ? 'paused' : 'running' });
-    }
+const animName = (n, a, prop) => `${n.cls}-${slug(a.name) || 'anim'}-${slug(prop)}`;
+// up: the box this sits in, when that box plays an animation on each thing inside it
+function animCss(node, sel, up) {
+  let out = ''; const by = { base: [], click: [], hover: [], upclick: [], uphover: [] }, above = up ? (up.anims || []).filter((a) => a.each) : [], own = node.anims || [];
+  for (const a of own) for (const [prop, keys] of tracksOf(a)) out += `@keyframes ${animName(node, a, prop)} {\n${keys.map((k) => `  ${+((k.t / a.duration) * 100).toFixed(2)}% { ${prop}: ${k.v}; animation-timing-function: ${ease(k.e || a.ease)}; }`).join('\n')}\n}\n`;
+  const add = (owner, a) => {
+    const from = owner === node ? '' : 'up', kind = ['hover', 'click'].includes(a.trigger) ? from + a.trigger : 'base', sc = a.trigger === 'scroll', wait = sc ? 0 : a.delay || 0;
+    for (const [prop] of tracksOf(a)) by[kind].push({ css: `${animName(owner, a, prop)} ${a.duration}ms linear ${from ? `calc(${wait}ms + var(--w-i, 0) * ${a.each}ms)` : `${wait}ms`} ${sc ? 1 : a.loop || 1} ${a.direction || 'normal'} both`, state: a.trigger === 'view' ? `var(--play${from ? '-up' : ''}, running)` : sc ? 'paused' : 'running' });
+  };
+  above.forEach((a) => add(up, a)); own.filter((a) => !a.each).forEach((a) => add(node, a));
+  if (above.length) {
+    const l = inside(up), many = l.length === 1 && Object.keys({ ...up.fx, ...node.fx }).some((k) => DATA_FX.has(k));
+    if (many) for (let i = 1; i < 24; i++) out += `${sel}:nth-child(${i + 1}) { --w-i: ${i}; }\n`; else { const i = turn(l.indexOf(node), l.length, above[0].from); if (i > 0) out += `${sel} { --w-i: ${i}; }\n`; }
   }
-  const base = [...by.load, ...by.view, ...by.scroll];
   const rule = (s, l) => { if (l.length) out += block(s, { animation: l.map((x) => x.css).join(', '), ...(l.some((x) => x.state !== 'running') ? { 'animation-play-state': l.map((x) => x.state).join(', ') } : {}) }); };
-  rule(sel, base);
-  if (by.view.length) out += `.js ${sel}:not(.is-in) { --play: paused; }\n`;
-  if (by.hover.length) rule(`${sel}:hover`, [...base, ...by.hover]);
-  if (by.click.length) rule(`${sel}.is-playing`, [...base, ...by.click]);
-  if (by.click.length && by.hover.length) rule(`${sel}.is-playing:hover`, [...base, ...by.click, ...by.hover]);
+  rule(sel, by.base);
+  if (own.some((a) => a.trigger === 'view' && !a.each)) out += `.js ${sel}:not(.is-in) { --play: paused; }\n`;
+  if (own.some((a) => a.trigger === 'view' && a.each)) out += `.js ${sel}:not(.is-in) { --play-up: paused; }\n`;
+  // pointed at, clicked, or both, here or on the box around it
+  const kinds = ['hover', 'click', 'uphover', 'upclick'].filter((k) => by[k].length), sets = Array.from({ length: 2 ** kinds.length - 1 }, (_, i) => kinds.filter((_, b) => (i + 1) & (1 << b))).sort((a, b) => a.length - b.length);
+  for (const on of sets) { const s = (q, p) => q + (on.includes(`${p}click`) ? '.is-playing' : '') + (on.includes(`${p}hover`) ? ':hover' : ''), high = on.some((k) => k.startsWith('up')); rule(`${high ? `${s(`.${up.cls}`, 'up')} ` : ''}${s(sel, '')}`, [...by.base, ...['upclick', 'uphover', 'click', 'hover'].filter((k) => on.includes(k)).flatMap((k) => by[k])]); }
   return out;
 }
 
 export function treeCss(root, { prefix = '', anims = true, includeHidden = false, forceState = null } = {}) {
   const media = { tablet: '', mobile: '' };
   let base = '', motion = '';
-  walk(root, (n) => {
+  walk(root, (n, up) => {
     if (n.hidden && !includeHidden) return false;
     const sel = `.${n.cls}`;
     const states = Object.keys(n.styles).filter((k) => k.includes(':') && Object.keys(n.styles[k]).length);
@@ -258,7 +263,7 @@ export function treeCss(root, { prefix = '', anims = true, includeHidden = false
       for (const st of ['hover', 'focus', 'active']) if (n.styles[`${bp}:${st}`]) media[bp] += block(`${sel}:${st === 'focus' ? 'focus-visible' : st}`, n.styles[`${bp}:${st}`], prefix, '  ');
     }
     if (n.css && n.css.trim()) base += `${sel} {\n${reindent(fixUrls(n.css, prefix), '  ')}\n}\n`;
-    if (anims && n.anims && n.anims.length) motion += animCss(n, sel);
+    if (anims && (n.anims?.length || up?.anims?.some((a) => a.each))) motion += animCss(n, sel, up);
   });
   return base + (media.tablet ? `\n@media (max-width: ${BREAKPOINTS.tablet.max}px) {\n${media.tablet}}\n` : '') + (media.mobile ? `\n@media (max-width: ${BREAKPOINTS.mobile.max}px) {\n${media.mobile}}\n` : '') + (motion ? `\n/* Animations */\n${motion}` : '');
 }
@@ -338,7 +343,7 @@ export function describe(node, env, parent) {
     data('actions', JSON.stringify(node.actions.map((a) => { const t = a.target && env.find(a.target); return { do: a.do, ...(t ? { target: `.${t.cls}` } : {}), ...(a.value ? { value: a.value } : {}) }; })));
   }
   for (const a of node.anims || []) {
-    const names = Object.entries(a.tracks).filter(([, k]) => k.length).map(([p]) => `${node.cls}-${slug(a.name) || 'anim'}-${slug(p)}`);
+    const names = tracksOf(a).map(([p]) => animName(node, a, p));
     if (!names.length) continue;
     if (a.trigger === 'view') { env.features.add('view-anim'); data('view-anim', a.repeat ? 'repeat' : 'once'); }
     if (a.trigger === 'click') { env.features.add('click-anim'); data('click-anim', ''); }

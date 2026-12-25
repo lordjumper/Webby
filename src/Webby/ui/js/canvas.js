@@ -1,5 +1,6 @@
 import { h, icon, clamp, round, drag, debounce, parseUnit, $ } from './util.js';
 import * as M from './model.js';
+import { tracksOf, targets } from './motion.js';
 import { BREAKPOINTS, BASE_CSS, ALL_FEATURE_CSS, describe, treeCss, themeCss, googleFontsUrl, linkedIds, VOID, ease } from './generate.js';
 import * as st from './store.js';
 import { PROJECT_URL } from './host.js';
@@ -7,7 +8,7 @@ import { translate, held } from './output.js';
 const { state, byId, root } = st;
 const said = (n, lang) => (lang && n.tr?.[lang]?.html) || n.html;
 
-const LIVE = ['shader', 'particles', 'w3d', 'lottie', 'scene'];
+const LIVE = ['shader', 'particles', 'w3d', 'lottie', 'scene', 'glass'];
 let stage, wrap, frame, overlay, doc, win, zoom = 1, userZoom = 0, frameW = 1440, viewH = 800, wide = 0, note = '';
 // the desktop page is as wide as this window unless a size is chosen, so the canvas, the preview and full screen all match
 export const deskW = () => wide || Math.max(1024, innerWidth);
@@ -15,7 +16,7 @@ export const chosenW = () => wide;
 export function setDeskW(w) { wide = w || 0; layout(); }
 let hoverId = null, editing = null, dropLine, guides, marks = [];
 const cache = new Map();
-export const canvas = { get doc() { return doc; }, get win() { return win; }, get zoom() { return zoom; } };
+export const canvas = { get overlay() { return overlay; }, get doc() { return doc; }, get win() { return win; }, get zoom() { return zoom; } };
 export const elOf = (id) => (id === root().id ? doc.body : cache.get(id)?.el);
 const asset = (p) => PROJECT_URL + p.split('/').map(encodeURIComponent).join('/');
 
@@ -104,7 +105,7 @@ function place(host, kids) {
 function mountLive(c, d, node) {
   for (const name of LIVE) {
     const attr = d.attrs[`data-${name}`];
-    const val = attr && (name === 'scene' ? attr + (node.children || []).map((k) => k.id) : /var\(/.test(attr) ? attr + JSON.stringify([state.look, state.project.dark, state.project.theme.colors]) : attr);
+    const val = attr && (name === 'glass' ? attr + JSON.stringify(node.styles) + state.bp : name === 'scene' ? attr + (node.children || []).map((k) => k.id) : /var\(/.test(attr) ? attr + JSON.stringify([state.look, state.project.dark, state.project.theme.colors]) : attr);
     const old = c.live.get(name);
     if (old?.val === val) continue;
     if (!val) { old.dispose(); c.live.delete(name); continue; }
@@ -538,17 +539,17 @@ export function syncAnims() {
   running.forEach((a) => a.cancel()); running = [];
   const t = state.timeline;
   if (!t.open || !state.project) return;
-  const cur = st.activeAnim();
-  if (!cur) return;
+  const first = st.lead();
+  if (!first) return;
+  const [curNode, cur] = first;
   M.walk(root(), (n) => {
     for (const a of n.anims || []) {
-      if (a !== cur && (a.trigger !== cur.trigger || !['load', 'view'].includes(a.trigger) || n === st.primary())) continue;
-      const el = elOf(n.id);
-      for (const [prop, keys] of Object.entries(a.tracks)) {
-        if (!keys.length || !el) continue;
+      if (a !== cur && !t.more.includes(a.id) && (a.trigger !== cur.trigger || !['load', 'view'].includes(a.trigger) || n === curNode)) continue;
+      for (const [who, later] of targets(n, a)) for (const [prop, keys] of tracksOf(a)) {
+        const el = elOf(who.id); if (!el) continue;
         try {
           const jsProp = prop.startsWith('--') ? prop : prop.replace(/-(\w)/g, (_, c) => c.toUpperCase());
-          const an = el.animate(keys.map((k) => ({ offset: Math.min(1, k.t / a.duration), [jsProp]: k.v, easing: ease(k.e || a.ease) })), { duration: a.duration, delay: a === cur ? 0 : (a.delay || 0) - (cur.delay || 0), fill: 'both' });
+          const an = el.animate(keys.map((k) => ({ offset: Math.min(1, k.t / a.duration), [jsProp]: k.v, easing: ease(k.e || a.ease) })), { duration: a.duration, delay: st.startOf(a) - st.startOf(cur) + later, fill: 'both' });
           an.pause(); running.push(an);
         } catch { /* invalid value */ }
       }

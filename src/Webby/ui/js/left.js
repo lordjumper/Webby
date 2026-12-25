@@ -14,23 +14,59 @@ import { libraryPanel, libraryHits, setLibraryQuery, onLibrary, loadLibrary } fr
 const { state, root } = st;
 
 export const TABS = [['insert', 'plus', 'Insert'], ['library', 'component', 'Library'], ['layers', 'layers', 'Layers'], ['pages', 'files', 'Pages'], ['assets', 'images', 'Files'], ['data', 'database', 'Data'], ['theme', 'palette', 'Theme']];
-let host, tab = 'insert', query = '', shut = new Set();
+let host, tab = 'insert', query = '', shut = new Set(), drawRail = () => {};
+// a panel can be split off to stay open at the bottom of the left or right side
+let docks = { left: '', right: '' }, keepDocks = () => {};
+const dockEl = (side) => $(`#${side}-dock`), dockedAt = (k) => (docks.left === k ? 'left' : docks.right === k ? 'right' : '');
+export function setDocks(next, save) {
+  if (save) keepDocks = save;
+  docks = { left: '', right: '' }; for (const s of ['left', 'right']) if (TABS.some(([k]) => k === next?.[s]) && !Object.values(docks).includes(next[s])) docks[s] = next[s];
+  if (dockedAt(tab)) tab = TABS.find(([k]) => !dockedAt(k))[0];
+  for (const s of ['left', 'right']) { dockEl(s).hidden = !docks[s]; $(`#${s}`).classList.toggle('split', !!docks[s]); if (!docks[s]) dockEl(s).replaceChildren(); }
+  drawRail(); draw();
+}
+export function dock(k, side) {
+  const next = { ...docks }; for (const s of ['left', 'right']) if (next[s] === k) next[s] = ''; if (side) next[side] = k; else tab = k;
+  setDocks(next); keepDocks(docks); if (side) st.emit('dock', side);
+}
+const dockMenu = (at, k) => { const now = dockedAt(k); menu(at, [['Keep open on the left', () => dock(k, 'left'), { icon: 'panel-left', on: now === 'left' }], ['Keep open on the right', () => dock(k, 'right'), { icon: 'panel-right', on: now === 'right' }], now ? '-' : null, now ? ['Put it back', () => dock(k, ''), { icon: 'undo-2' }] : null]); };
+// drag a tab onto the bottom of either side to split it off
+function railDrag(e, k) {
+  const x0 = e.clientX, y0 = e.clientY; if (e.button) return; let zones = null, over = '';
+  const move = (ev) => {
+    if (!zones && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 8) return;
+    zones ||= ['left', 'right'].map((s) => { const r = $(`#${s}`).getBoundingClientRect(); if (!r.width) return null; const z = h('div', { class: 'dockzone', style: { left: `${r.left}px`, width: `${r.width}px`, top: `${r.top + r.height * 0.45}px`, height: `${r.height * 0.55}px` } }, 'Keep it open here'); z.side = s; document.body.append(z); return z; }).filter(Boolean);
+    over = ''; for (const z of zones) { const r = z.getBoundingClientRect(), on = ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom; z.classList.toggle('on', on); if (on) over = z.side; }
+  };
+  const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); if (!zones) return; zones.forEach((z) => z.remove()); dragged = true; setTimeout(() => { dragged = false; }); if (over) dock(k, over); };
+  addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+}
+let dragged = false;
+function openTab(k) {
+  const side = dockedAt(k); if (side) { st.emit('dock', side); const d = dockEl(side); d.classList.remove('flash'); void d.offsetWidth; d.classList.add('flash'); return; }
+  const same = tab === k; tab = k; drawRail(); draw(); st.emit('rail', same);
+}
+const shows = (k) => tab === k || !!dockedAt(k);
 export function initLeft(el, rail) {
   host = el;
-  const drawRail = () => rail.replaceChildren(...TABS.map(([k, i, l]) => h('button', { class: tab === k ? 'on' : '', title: l, 'aria-label': l, onclick: () => { const same = tab === k; tab = k; drawRail(); draw(); st.emit('rail', same); } }, icon(i, 18), h('span', {}, l))));
+  drawRail = () => rail.replaceChildren(...TABS.map(([k, i, l]) => h('button', { class: `${tab === k ? 'on' : ''} ${dockedAt(k) ? 'docked' : ''}`, title: l, 'aria-label': l, onclick: () => !dragged && openTab(k), onpointerdown: (e) => railDrag(e, k), oncontextmenu: (e) => { e.preventDefault(); dockMenu({ x: e.clientX, y: e.clientY }, k); } }, icon(i, 18), h('span', {}, l))));
   drawRail();
-  st.on('doc', () => tab !== 'insert' && !host.contains(document.activeElement?.closest?.('input')) && draw());
-  st.on('sel', () => { if (tab === 'layers') { state.sel.forEach((id) => M.pathTo(root(), id).slice(0, -1).forEach((n) => shut.delete(n.id))); draw(); host.querySelector('.ly.on')?.scrollIntoView({ block: 'nearest' }); } });
-  onLibrary(() => tab === 'library' && draw()); loadLibrary();
-  st.on('library', () => { tab = 'library'; drawRail(); draw(); });
-  st.on('data', () => { tab = 'data'; drawRail(); draw(); });
-  st.on('assets', () => tab === 'assets' && draw()); st.on('page', () => draw());
+  st.on('doc', () => draw((k, at) => k !== 'insert' && !at.contains(document.activeElement?.closest?.('input'))));
+  st.on('sel', () => { if (shows('layers')) { state.sel.forEach((id) => M.pathTo(root(), id).slice(0, -1).forEach((n) => shut.delete(n.id))); draw((k) => k === 'layers'); document.querySelector('.ly.on')?.scrollIntoView({ block: 'nearest' }); } });
+  onLibrary(() => draw((k) => k === 'library')); loadLibrary();
+  for (const k of ['library', 'data']) st.on(k, () => { if (dockedAt(k)) return draw((x) => x === k); tab = k; drawRail(); draw(); });
+  st.on('assets', () => draw((k) => k === 'assets')); st.on('page', () => draw());
 }
-function draw() {
+function draw(which) {
   if (!state.project) return;
-  const top = $('.scroll', host)?.scrollTop || 0;
-  document.querySelector('.peek')?.remove(); host.replaceChildren(...{ insert, library: libraryPanel, layers, pages, assets, theme, data: () => dataPanel(head) }[tab]());
-  const s = $('.scroll', host); if (s) s.scrollTop = top;
+  document.querySelector('.peek')?.remove();
+  for (const [k, at] of [[tab, host], [docks.left, dockEl('left')], [docks.right, dockEl('right')]]) {
+    if (!k || (typeof which === 'function' && !which(k, at))) continue;
+    const top = $('.scroll', at)?.scrollTop || 0;
+    at.replaceChildren(...{ insert, library: libraryPanel, layers, pages, assets, theme, data: () => dataPanel(head) }[k]());
+    at.querySelector('.ph')?.append(iconBtn(at === host ? 'panel-bottom' : 'x', at === host ? 'Keep this panel open' : 'Stop keeping this open', (e) => (at === host ? dockMenu(e.currentTarget, k) : dock(k, '')), { size: 15, class: 'pinit' }));
+    const s = $('.scroll', at); if (s) s.scrollTop = top;
+  }
 }
 const head = (t, ...x) => h('div', { class: 'ph' }, h('h2', {}, t), x);
 

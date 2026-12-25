@@ -5,7 +5,7 @@ import { sync } from './components.js';
 
 export const state = {
   project: null, path: '', assets: [], pageId: '', sel: [], bp: 'desktop', st: '',
-  timeline: { open: false, animId: null, time: 0, playing: false, rec: false, keys: [] },
+  timeline: { open: false, animId: null, time: 0, playing: false, rec: false, keys: [], more: [], view: 'keys', prop: null, zoom: 1, from: 0 },
   look: '', lang: '',
   clipboard: null, keyClip: null, styleClip: null,
 };
@@ -79,7 +79,7 @@ export function load(res, was) {
   const back = was && was.json === sorted(res.project) ? was : null;
   undo = back?.undo || []; redo = back?.redo || []; lastKey = '';
   Object.assign(state, { project: res.project, path: res.path, assets: res.assets, pageId: res.project.pages[0].id, sel: [], bp: 'desktop', st: '', look: '', lang: '' });
-  Object.assign(state.timeline, { open: false, animId: null, time: 0, playing: false, rec: false, keys: [] });
+  Object.assign(state.timeline, { open: false, animId: null, time: 0, playing: false, rec: false, keys: [], more: [], prop: null, zoom: 1, from: 0 });
   if (back) { state.pageId = back.pageId; Object.assign(state, { bp: back.bp, look: back.look, lang: back.lang }); state.sel = back.sel.filter((i) => byId(i)); }
   saveState = 'saved';
   emit('open'); emit('page'); emit('doc'); emit('sel'); emit('save');
@@ -101,6 +101,14 @@ function put(n, prop, value) {
   if (n.styles[k] && !Object.keys(n.styles[k]).length && k !== 'desktop') delete n.styles[k];
 }
 export const activeAnim = (n = primary()) => (n.anims || []).find((a) => a.id === state.timeline.animId) || null;
+// the animations open in the timeline, in page order. The first pinned one leads when what's selected has none
+export function openAnims() {
+  const t = state.timeline, on = activeAnim(), out = []; if (!on && !t.more.length) return out;
+  walk(root(), (n) => { for (const a of n.anims || []) if (a === on || t.more.includes(a.id)) out.push([n, a]); });
+  return out;
+}
+export const lead = () => { const l = openAnims(), on = activeAnim(); return l.find(([, a]) => a === on) || l[0] || null; };
+export const startOf = (a) => (a.trigger === 'scroll' ? 0 : a.delay || 0);
 export const NOT_ANIMATED = /^(display|position|flex-|grid-|justify-|align-|overflow|font-family|text-align|z-index|object-|cursor|background-image|mix-blend|white-space|text-transform|gap)/;
 
 export function setStyles(map, key) {
@@ -124,10 +132,12 @@ export function setKey(anim, prop, t, v, e) {
   const k = list.find((x) => Math.abs(x.t - t) < 2);
   if (k) { k.v = v; if (e) k.e = e; } else { list.push({ t, v, ...(e ? { e } : {}) }); list.sort((a, b) => a.t - b.t); }
 }
+// two animations on one thing can't share a name
+export function freeName(n, name) { let k = name, i = 1; while ((n.anims || []).some((a) => a.name === k)) k = `${name} ${++i}`; return k; }
 export function addAnim(preset = {}) {
   const n = primary();
   const a = { id: uid(), name: `Animation ${(n.anims?.length || 0) + 1}`, trigger: n === root() ? 'load' : 'view', duration: 1000, delay: 0, loop: 1, direction: 'normal', ease: 'expo', tracks: {}, ...clone(preset) };
-  a.id = uid();
+  a.id = uid(); a.name = freeName(n, a.name);
   commit(() => { (n.anims ||= []).push(a); });
   Object.assign(state.timeline, { open: true, animId: a.id, time: 0, keys: [] });
   emit('timeline'); emit('sel');

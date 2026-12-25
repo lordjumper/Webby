@@ -3,6 +3,7 @@ import { iconBody } from './util.js';
 import { state } from './store.js';
 import { moreTemplates } from './templates.js';
 import { blogKit } from './blog.js';
+import { setShape } from './shapes.js';
 import { dataOf, allTables, signIns, SIGNINS } from './integrations.js';
 
 const svgIcon = (name) => `<svg viewBox="0 0 24 24" width="100%" height="100%" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconBody(name)}</svg>`;
@@ -72,7 +73,7 @@ export const ELEMENTS = [
     ['image', 'Image', 'image', () => Img()],
     ['video', 'Video', 'clapperboard', () => N('video', 'Video', 'width:100%;aspect-ratio:16 / 9;object-fit:cover;border-radius:12px;background-color:var(--surface)', { attrs: { src: '', autoplay: true, muted: true, loop: true, playsinline: true } })],
     ['icon', 'Icon', 'star', () => iconNode('star')],
-    ['shape', 'Shape', 'shapes', () => Box('Shape', 'width:160px;height:160px;background:var(--accent);border-radius:50%')],
+    ['shape', 'Shape', 'shapes', () => { const n = Box('Shape', 'width:160px;height:160px;background:var(--accent)'); setShape(n, 'circle'); return n; }],
     ['divider', 'Divider', 'minus', () => N('box', 'Divider', 'width:100%;height:1px;background:var(--line)')],
   ] },
   { group: '3D and motion', items: [
@@ -104,6 +105,11 @@ export const ELEMENTS = [
     ['horizontal', 'Sideways scroll', 'gallery-horizontal', () => N('section', 'Sideways scroll', 'align-items:center;gap:32px', { fx: { scene: { type: 'horizontal' } }, children: ['One', 'Two', 'Three', 'Four'].map((t, i) => Card([H(t), P('Swap this panel for anything you like.')], `width:min(76vw, 720px);height:64vh;justify-content:flex-end;padding:40px;${i % 2 ? 'background:var(--accent);color:var(--on-accent)' : ''}`)) })],
     ['stackcards', 'Stacking cards', 'gallery-vertical-end', () => N('section', 'Stacking cards', 'display:flex;flex-direction:column;gap:32px;padding:80px 6vw', { fx: { scene: { type: 'stack' } }, children: ['First', 'Second', 'Third'].map((t, i) => Card([H(t), P('Each card slides over the last.')], `min-height:70vh;padding:48px;border-radius:28px;justify-content:space-between;${['', 'background:var(--ink);color:var(--bg);', 'background:var(--accent);color:var(--on-accent);'][i]}`)) })],
     ['progress', 'Scroll progress', 'loader', () => N('box', 'Scroll progress', 'position:fixed;top:0;left:0;width:100%;height:4px;background:var(--accent);z-index:100', { fx: { progress: { on: true } } })],
+  ] },
+  { group: 'Glass', items: [
+    ['glass', 'Liquid glass', 'droplets', () => N('box', 'Liquid glass', 'width:320px;max-width:100%;height:200px;border-radius:40px;background:rgb(255 255 255 / .08);box-shadow:0 18px 50px rgb(0 0 0 / .18)', { fx: { glass: { type: 'liquid' } } })],
+    ['glassbtn', 'Glass button', 'mouse-pointer-click', () => Btn('Glass button', 'background:rgb(255 255 255 / .12);color:inherit;border-radius:99px;padding:18px 34px', { name: 'Glass button', fx: { glass: { type: 'liquid', edge: 20, bend: 30 } }, hover: 'scale:1.05' })],
+    ['glassrib', 'Ribbed glass', 'align-justify', () => N('box', 'Ribbed glass', 'width:320px;max-width:100%;height:240px;border-radius:16px;background:rgb(255 255 255 / .06)', { fx: { glass: { type: 'ribbed' } } })],
   ] },
   { group: 'Interactive', items: [
     ['tilt', 'Tilt card', 'rotate-3d', () => Card([iconNode('gem', 'color:var(--accent)'), H('Tilt card', 'font-size:28px', { tag: 'h3' }), P('Leans towards the pointer.')], 'position:relative;max-width:360px', { name: 'Tilt card', fx: { tilt: { max: 14, glare: true } } })],

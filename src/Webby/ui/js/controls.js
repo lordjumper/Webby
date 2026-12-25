@@ -66,8 +66,10 @@ export function seg({ value, options, set, off = true }) {
 }
 export function select({ value = '', options, set, ph }) {
   const known = options.some((o) => (Array.isArray(o) ? o[0] : o) === value);
-  const el = h('select', { class: 'in', onchange: () => set(el.value) }, ph !== undefined ? h('option', { value: '' }, ph) : null, !known && value ? h('option', { value }, value) : null, options.map((o) => (Array.isArray(o) ? h('option', { value: o[0] }, o[1]) : h('option', { value: o }, o))));
-  el.value = value;
+  // when what's in use now is one of the choices, show that one instead of listing it twice
+  const now = value === '' && ph !== undefined ? options.find((o) => (Array.isArray(o) ? o[1] : o) === ph) : null;
+  const el = h('select', { class: 'in', onchange: () => set(el.value) }, ph !== undefined && !now && !options.some((o) => (Array.isArray(o) ? o[1] : o) === ph) ? h('option', { value: '' }, ph) : null, !known && value ? h('option', { value }, /[ (]/.test(value) && value.length > 22 ? 'Custom' : value) : null, options.map((o) => (Array.isArray(o) ? h('option', { value: o[0] }, o[1]) : h('option', { value: o }, o))));
+  el.value = now ? (Array.isArray(now) ? now[0] : now) : value;
   return el;
 }
 export const toggle = ({ value, set, label }) => h('button', { class: `tg ${value ? 'on' : ''}`, role: 'switch', 'aria-checked': String(!!value), 'aria-label': label, onclick: () => set(!value) }, h('i'));
@@ -109,8 +111,10 @@ function pickerBody(value, set) {
   return h('div', { class: 'picker' }, state.project ? h('div', { class: 'swatches' }, state.project.theme.colors.map((t) => h('button', { title: `${t.name} (theme)`, 'aria-label': t.name, class: value === `var(--${t.key})` ? 'on' : '', style: { background: t.value }, onclick: () => { set(`var(--${t.key})`); inp.value = `var(--${t.key})`; c = toHsv(parseColor(t.value)); paint(); } }))) : null, sv, hu, al, h('div', { class: 'cols' }, inp, drop));
 }
 export const colorPopover = (anchor, value, set) => popover(anchor, pickerBody(value, set), { width: 236, side: 'left' });
+// a computed colour, by its theme name if it has one
+function shortColor(v) { const p = parseColor(v); if (!p) return v; const h6 = hex(p); return state.project?.theme.colors.find((c) => css(c.value) === h6)?.name || h6; }
 export function color({ value = '', ph = '', set, clear = true }) {
-  const name = (v) => { const m = /^var\(--([\w-]+)\)$/.exec(v); return m ? state.project?.theme.colors.find((c) => c.key === m[1])?.name || v : v; };
+  const name = (v) => { const m = /^var\(--([\w-]+)\)$/.exec(v); return m ? state.project?.theme.colors.find((c) => c.key === m[1])?.name || v : /^rgba?\(/.test(v) ? shortColor(v) : v; };
   const chip = h('i', { style: { '--c': css(value || ph) } }), lab = h('span', { class: value ? '' : 'dimtext' }, name(value) || (ph && !/^rgba\(0, 0, 0, 0\)$/.test(ph) ? name(ph) : 'None'));
   const btn = h('button', { class: 'in colorbtn', onclick: () => colorPopover(btn, value || ph, (v) => { value = v; chip.style.setProperty('--c', css(v)); lab.textContent = name(v); lab.className = ''; set(v); }) }, chip, lab);
   return h('div', { class: 'colorbox' }, btn, clear && value ? iconBtn('x', 'Clear', () => set(''), { size: 13 }) : null);
