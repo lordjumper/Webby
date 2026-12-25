@@ -30,7 +30,7 @@ Every template is an ordinary project, so you can take it apart and change all o
 
 | | |
 | --- | --- |
-| 🎨 **Design** | Free layers, grids, themes, dark mode, and separate tablet and phone layouts |
+| 🎨 **Design** | Free layers that stay lined up on any screen, grids, themes, dark mode, and separate tablet and phone layouts |
 | 🎬 **Motion** | Keyframe timeline, scroll effects, custom cursors, frame-by-frame animation, live shaders |
 | 🧊 **3D** | Drop in FBX, OBJ, GLB, GLTF or STL files |
 | 🧠 **Logic** | Join up steps to make a page react: a notes app, a to-do list, a shop cart, a quiz, a game. Keep things in tables, sort steps into named groups, and see what each step does by hovering. No code needed, but you can write your own steps in JavaScript |

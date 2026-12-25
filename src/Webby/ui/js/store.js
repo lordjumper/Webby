@@ -161,12 +161,21 @@ export function insertSmart(node) {
   if (isFree(p)) floatIn(node, 40, 40);
   return insert(node, p, p.children.indexOf(ref) + 1);
 }
-export function floatIn(node, x, y) {
-  const d = node.styles.desktop;
-  Object.assign(d, { position: 'absolute', left: `${Math.round(x)}px`, top: `${Math.round(y)}px` });
+// Something placed freely belongs to the left, the centre or the right of its box, so it stays put when the page gets wider.
+// x: its left edge, w: its width, W: the width of the box
+export function sideOf(x, w, W) { const mid = (x + w / 2) / W; return !(W > 0) || !(w > 0) ? 'left' : w > W * 0.6 || (mid > 0.36 && mid < 0.64) ? 'centre' : mid >= 0.64 ? 'right' : 'left'; }
+const half = (v) => Math.round(v * 2) / 2;
+export function holdTo(side, x, w, W) {
+  if (side === 'right') return { left: '', right: `${half(W - x - w)}px` };
+  if (side === 'left') return { left: `${half(x)}px`, right: '' };
+  const o = half(x - W / 2); return { left: o ? `calc(50% ${o < 0 ? '-' : '+'} ${Math.abs(o)}px)` : '50%', right: '' };
+}
+export function floatIn(node, x, y, w, W) {
+  const d = node.styles.desktop, m = holdTo(sideOf(x, w, W), x, w, W);
+  delete d.left; delete d.right; Object.assign(d, { position: 'absolute', top: `${Math.round(y)}px` }, m.left ? { left: m.left } : { right: m.right });
   if (d.width === '100%') d.width = '420px';
 }
-export const unfloat = (node) => { ['position', 'left', 'top', 'right', 'bottom'].forEach((k) => delete node.styles.desktop[k]); };
+export const unfloat = (node) => { delete node.stick; ['position', 'left', 'top', 'right', 'bottom'].forEach((k) => delete node.styles.desktop[k]); };
 
 export function topPicks() {
   const out = [];
@@ -199,7 +208,7 @@ export function duplicate() {
     state.sel = picks.map((n) => {
       const p = parentOf(root(), n.id), c = copyNode(n);
       adopt(state.project, c);
-      if (isFree(p)) for (const k of ['left', 'top']) { const v = parseFloat(c.styles.desktop[k]); if (/px$/.test(c.styles.desktop[k] || '')) c.styles.desktop[k] = `${v + 20}px`; }
+      if (isFree(p)) for (const k of ['left', 'right', 'top']) { const v = c.styles.desktop[k] || '', by = k === 'right' ? -20 : 20; if (/^-?[\d.]+px$/.test(v)) c.styles.desktop[k] = `${parseFloat(v) + by}px`; else if (/^(50%|calc\((50%|[\d.]+vw) [+-] [\d.]+px\))$/.test(v)) { const m = /([+-]) ([\d.]+)px/.exec(v), o = (m ? parseFloat(m[1] + m[2]) : 0) + by; c.styles.desktop[k] = `calc(${/[\d.]+(%|vw)/.exec(v)[0]} ${o < 0 ? '-' : '+'} ${Math.abs(o)}px)`; } }
       p.children.splice(p.children.indexOf(n) + 1, 0, c);
       return c.id;
     });

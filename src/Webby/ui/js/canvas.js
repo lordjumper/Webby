@@ -8,7 +8,11 @@ const { state, byId, root } = st;
 const said = (n, lang) => (lang && n.tr?.[lang]?.html) || n.html;
 
 const LIVE = ['shader', 'particles', 'w3d', 'lottie', 'scene'];
-let stage, wrap, frame, overlay, doc, win, zoom = 1, userZoom = 0, frameW = 1440;
+let stage, wrap, frame, overlay, doc, win, zoom = 1, userZoom = 0, frameW = 1440, viewH = 800, wide = 0, note = '';
+// the desktop page is as wide as this window unless a size is chosen, so the canvas, the preview and full screen all match
+export const deskW = () => wide || Math.max(1024, innerWidth);
+export const chosenW = () => wide;
+export function setDeskW(w) { wide = w || 0; layout(); }
 let hoverId = null, editing = null, dropLine, guides, marks = [];
 const cache = new Map();
 export const canvas = { get doc() { return doc; }, get win() { return win; }, get zoom() { return zoom; } };
@@ -23,7 +27,8 @@ export async function initCanvas(host) {
   stage.append(wrap);
   await new Promise((r) => { frame.onload = r; frame.src = 'canvas.html'; });
   win = frame.contentWindow; doc = frame.contentDocument;
-  $('#w-base', doc).textContent = BASE_CSS + ALL_FEATURE_CSS;
+  $('#w-base', doc).textContent = tall(BASE_CSS + ALL_FEATURE_CSS);
+  addEventListener('resize', () => layout());
   dropLine = h('div', { class: 'drop-line' }); guides = h('div', { class: 'guides' });
   overlay.append(dropLine, guides);
   new ResizeObserver(layout).observe(stage);
@@ -113,9 +118,11 @@ function mountLive(c, d, node) {
   }
 }
 let fontUrl = '';
+// the canvas is taller than a real window when it's zoomed out, so heights such as 72vh go by the real one
+const tall = (css) => css.replace(/(-?\d*\.?\d+)[sdl]?vh\b/g, 'calc($1 * var(--w-vh, 1vh))');
 export function renderCss() {
   if (!state.project) return;
-  const set = (id, css) => { const s = $(id, doc); if (s.textContent !== css) s.textContent = css; };
+  const set = (id, css) => { const s = $(id, doc); css = tall(css); if (s.textContent !== css) s.textContent = css; };
   set('#w-theme', themeCss(state.project, PROJECT_URL, state.look || 'base'));
   const dk = state.project.dark; if (dk?.on) doc.documentElement.dataset.look = state.look === 'other' ? (dk.base === 'dark' ? 'light' : 'dark') : dk.base; else delete doc.documentElement.dataset.look;
   set('#w-page', treeCss(root(), { prefix: PROJECT_URL, anims: false, includeHidden: true, forceState: state.st ? { id: st.primary().id, state: state.st } : null }));
@@ -133,12 +140,12 @@ function showPath() {
 
 export function setZoom(z) { userZoom = z; layout(); st.emit('zoom'); }
 export function layout() {
-  if (!stage || !stage.clientWidth) return;
-  frameW = BREAKPOINTS[state.bp].width;
-  const pad = state.bp === 'desktop' && !userZoom ? 0 : 24, W = stage.clientWidth - pad * 2, H = stage.clientHeight - pad * 2;
-  if (state.bp === 'desktop' && !userZoom && W > frameW) frameW = W;
+  if (!doc || !stage.clientWidth) return;
+  frameW = state.bp === 'desktop' ? deskW() : BREAKPOINTS[state.bp].width;
+  const pad = state.bp === 'desktop' && !userZoom && frameW >= stage.clientWidth ? 0 : 24, W = stage.clientWidth - pad * 2, H = stage.clientHeight - pad * 2;
   zoom = userZoom || Math.min(1, W / frameW);
   const fh = state.bp === 'mobile' ? Math.min(844, H / zoom) : H / zoom;
+  viewH = state.bp === 'desktop' ? (innerHeight - (document.querySelector('#top')?.offsetHeight || 0)) / Math.min(1, innerWidth / frameW) : fh; doc.documentElement.style.setProperty('--w-vh', `${viewH / 100}px`);
   Object.assign(frame.style, { width: `${frameW}px`, height: `${fh}px`, transform: `scale(${zoom})` });
   Object.assign(wrap.style, { width: `${frameW * zoom}px`, height: `${fh * zoom}px`, margin: `${Math.max(pad, (stage.clientHeight - fh * zoom) / 2)}px auto` });
   st.emit('zoom');
@@ -197,13 +204,13 @@ function tick() {
     const m = mark(i), el = elOf(id), n = byId(id);
     if (!el || !n) { m.el.style.display = 'none'; m.key = ''; return; }
     const b = boxOf(el), solo = ids.length === 1 && !editing && !n.locked;
-    const key = `${b.x}|${b.y}|${b.w}|${b.h}|${b.rot}|${solo}|${n.name}|${!!editing}`;
+    const key = `${b.x}|${b.y}|${b.w}|${b.h}|${b.rot}|${solo}|${n.name}|${!!editing}|${note}`;
     if (key === m.key) return;
     m.key = key;
     const pos = win.getComputedStyle(el).position, loose = pos === 'absolute' || pos === 'fixed';
     m.el.className = `mk${solo ? ' solo' : ''}${loose ? ' loose' : ''}${b.y < 24 ? ' low' : ''}${b.w < 40 || b.h < 40 ? ' tiny' : ''}`;
     m.el.style.cssText = `transform:translate(${b.x}px,${b.y}px) rotate(${b.rot}deg);width:${b.w}px;height:${b.h}px`;
-    const t = editing ? '' : `${n.name}  ${Math.round(b.w / zoom)} × ${Math.round(b.h / zoom)}`;
+    const t = editing ? '' : `${n.name}  ${Math.round(b.w / zoom)} × ${Math.round(b.h / zoom)}${note ? `  ·  ${note}` : ''}`;
     m.label.textContent = t; m.label.style.display = t ? '' : 'none';
   });
   for (let i = ids.length; i < marks.length; i++) { marks[i].el.style.display = 'none'; marks[i].key = ''; }
@@ -248,12 +255,87 @@ function onDown(e) {
 }
 
 const px = (v) => `${Math.round(v)}px`;
+// ---- placing things so they stay where they look right on any screen
+// the box something placed freely is measured from
+function around(el) {
+  const p = win.getComputedStyle(el).position === 'fixed' ? null : el.offsetParent; if (!p || (p === doc.body && win.getComputedStyle(p).position === 'static')) return { l: 0, t: 0, w: doc.documentElement.clientWidth, h: viewH };
+  const r = p.getBoundingClientRect(); return { l: r.left + p.clientLeft, t: r.top + p.clientTop, w: p.clientWidth, h: p.clientHeight };
+}
+export const isLoose = (n) => ['absolute', 'fixed'].includes(win.getComputedStyle(elOf(n.id)).position);
+// how far the box's left edge moves for each pixel the page gets wider
+function drift(el) {
+  const a = around(el).l; frame.style.width = `${frameW + 200}px`; const b = around(el).l; frame.style.width = `${frameW}px`; return Math.round(((b - a) / 200) * 1000) / 1000;
+}
+function spot(n) {
+  const el = elOf(n.id), cs = win.getComputedStyle(el), own = (k) => st.cascaded(n, k), num = (v) => parseFloat(v) || 0, both = (a, b) => /\d/.test(own(a)) && /\d/.test(own(b));
+  const autoX = own('margin-left') === 'auto' || own('margin-right') === 'auto', autoY = own('margin-top') === 'auto' || own('margin-bottom') === 'auto';
+  const s = { n, el, x: num(cs.left) + (autoX ? num(cs.marginLeft) : 0), y: num(cs.top) + (autoY ? num(cs.marginTop) : 0), r: num(cs.right), b: num(cs.bottom), w: (el.offsetWidth || el.getBoundingClientRect().width) + (autoX ? 0 : num(cs.marginLeft) + num(cs.marginRight)), h: el.offsetHeight || el.getBoundingClientRect().height, W: around(el).w, H: around(el).h, autoX, autoY,
+    stretchX: both('left', 'right') && !autoX && !own('width'), stretchY: both('top', 'bottom') && !autoY && !own('height'), low: !/\d/.test(own('top')) && /\d/.test(own('bottom')) };
+  // hanging outside a small box, it's really placed on the page, so it goes by the page
+  const box = around(el), page = doc.documentElement.clientWidth, mid = s.x + s.w / 2;
+  if (!s.stretchX && box.w < page * 0.8 && (mid < 0 || mid > box.w || s.w > box.w)) Object.assign(s, { x: s.x + box.l, W: page, from: box.l, drift: drift(el) });
+  return s;
+}
+function hold(s, side, x, w = s.w) {
+  if (s.from === undefined) return st.holdTo(side, x, w, s.W);
+  const c = Math.round((({ left: 0, centre: 0.5, right: 1 })[side] - s.drift) * 1000) / 10, k = Math.round((x - s.from - (c / 100) * s.W) * 2) / 2;
+  return { left: c ? `calc(${c}vw ${k < 0 ? '-' : '+'} ${Math.abs(k)}px)` : `${k}px`, right: '' };
+}
+const store = (n) => (n.styles[state.bp] ||= {});
+function write(n, map) { const s = store(n); for (const [k, v] of Object.entries(map)) if (v) s[k] = v; else if (state.bp !== 'desktop' && (delete s[k], st.cascaded(n, k))) s[k] = k.startsWith('margin') ? '0px' : 'auto'; else delete s[k]; }
+export const sideNow = (n) => { const l = st.cascaded(n, 'left'), r = st.cascaded(n, 'right'), v = /([\d.]+)vw/.exec(l); if (v) return v[1] > 75 ? 'right' : 'centre'; return st.cascaded(n, 'margin-left') === 'auto' || /50%/.test(l) ? 'centre' : /\d/.test(r) && !/\d/.test(l) ? 'right' : 'left'; };
+// puts something at x, held to the side it's nearest or the one chosen for it
+function putX(s, x, side = s.n.stick || st.sideOf(x, s.w, s.W)) {
+  if (s.stretchX) { write(s.n, { left: px(x), right: px(s.r - (x - s.x)) }); return ''; }
+  write(s.n, { ...hold(s, side, x), ...(s.autoX ? { 'margin-left': '', 'margin-right': '' } : {}) });
+  // without a width of its own it would be squeezed as it nears the edge
+  if (!st.cascaded(s.n, 'width') && !['IMG', 'VIDEO', 'CANVAS', 'svg', 'INPUT', 'TEXTAREA', 'SELECT'].includes(s.el.tagName)) {
+    const one = M.isText(s.n) && s.h < (parseFloat(win.getComputedStyle(s.el).lineHeight) || 24) * 1.9 + parseFloat(win.getComputedStyle(s.el).paddingTop) * 2;
+    store(s.n).width = 'max-content'; if (!one && !st.cascaded(s.n, 'max-width')) store(s.n)['max-width'] = `${Math.ceil(s.w)}px`;
+  }
+  const mid = x + s.w / 2 - s.W / 2; return Math.abs(mid) < 1 ? 'Centred' : side === 'right' ? `${Math.round(s.W - x - s.w)} from the right` : side === 'left' ? `${Math.round(x)} from the left` : `${Math.round(Math.abs(mid))} ${mid < 0 ? 'left' : 'right'} of centre`;
+}
+function putY(s, y) {
+  if (s.stretchY) write(s.n, { top: px(y), bottom: px(s.b - (y - s.y)) }); else if (s.low) store(s.n).bottom = px(s.b - (y - s.y)); else write(s.n, { top: px(y), bottom: '', ...(s.autoY ? { 'margin-top': '', 'margin-bottom': '' } : {}) });
+}
+export const moveBy = (n, dx, dy) => { const s = spot(n); if (dx) putX(s, s.x + dx); if (dy) putY(s, s.y + dy); };
+export const moveTo = (n, x) => st.commit(() => putX(spot(n), x), `moveto:${n.id}`);
+export const spotOf = (n) => spot(n);
+// how something placed freely follows the page when it gets wider; choosing the same one again goes back to working it out
+export const stickTo = (side) => st.commit(() => st.selected().filter(isLoose).forEach((n) => { const s = spot(n); if (n.stick === side) delete n.stick; else n.stick = side; putX(s, s.x); }));
+
+// lines something up in the box it's in, whatever kind of box that is
+export function alignTo(where) {
+  const [axis, k] = { left: ['x', 0], centre: ['x', 1], right: ['x', 2], top: ['y', 0], middle: ['y', 1], bottom: ['y', 2], fill: ['f', 0] }[where], flex = ['flex-start', 'center', 'flex-end'][k];
+  const picks = st.topPicks().filter((n) => !n.locked); if (!picks.length) return;
+  const spots = new Map(picks.filter(isLoose).map((n) => [n, spot(n)]));
+  st.commit(() => picks.forEach((n) => {
+    const s = spots.get(n);
+    if (s) {
+      if (axis === 'f') return write(n, { top: '0px', left: '0px', right: '0px', bottom: '0px', width: '100%', height: '100%', 'max-width': '', 'max-height': '' });
+      if (axis === 'x') { s.stretchX = false; delete n.stick; return putX(s, [0, (s.W - s.w) / 2, s.W - s.w][k], ['left', 'centre', 'right'][k]); }
+      const o = Math.round(s.h) / 2; return write(n, k === 2 ? { bottom: '0px', top: '' } : { top: k ? `calc(50% - ${o}px)` : '0px', bottom: '', ...(s.autoY ? { 'margin-top': '', 'margin-bottom': '' } : {}) });
+    }
+    const p = M.parentOf(root(), n.id), host = p === root() ? doc.body : cache.get(p.id).inner, ps = win.getComputedStyle(host), el = elOf(n.id), flexy = ps.display.includes('flex'), col = flexy && ps.flexDirection.startsWith('column'), grid = ps.display.includes('grid');
+    const pad = parseFloat(ps.paddingLeft) + parseFloat(ps.paddingRight), full = el.offsetWidth >= host.clientWidth - pad - 1;
+    if (axis === 'f') return write(n, { width: '100%', 'max-width': '', 'align-self': '', 'justify-self': '', 'margin-left': '', 'margin-right': '' });
+    const auto = (a, b) => ({ [a]: k ? 'auto' : '', [b]: k === 1 ? 'auto' : '' });
+    if (axis === 'x') {
+      if (M.isText(n)) write(n, { 'text-align': ['left', 'center', 'right'][k] });
+      else if (full && !flexy && !grid) return;
+      if (col) return write(n, { 'align-self': flex, 'margin-left': '', 'margin-right': '' });
+      if (grid) return write(n, { 'justify-self': ['start', 'center', 'end'][k] });
+      return write(n, { ...auto('margin-left', 'margin-right'), ...(!flexy && !st.cascaded(n, 'width') && !M.isText(n) && k ? { width: 'fit-content' } : {}) });
+    }
+    if (col) return write(n, auto('margin-top', 'margin-bottom'));
+    if (flexy || grid) return write(n, { 'align-self': flex });
+  }));
+}
 function freeDrag(picks, asKey) {
   const items = picks.map((n) => {
     const el = elOf(n.id), cs = win.getComputedStyle(el);
-    const useR = !st.cascaded(n, 'left') && st.cascaded(n, 'right'), useB = !st.cascaded(n, 'top') && st.cascaded(n, 'bottom');
     const t = cs.translate === 'none' ? ['0', '0'] : cs.translate.split(' ');
-    return { n, useR, useB, x: parseFloat(useR ? cs.right : cs.left) || 0, y: parseFloat(useB ? cs.bottom : cs.top) || 0, tx: parseFloat(t[0]) || 0, ty: parseFloat(t[1]) || 0 };
+    return { ...spot(n), tx: parseFloat(t[0]) || 0, ty: parseFloat(t[1]) || 0 };
   });
   const start = elOf(picks.at(-1).id).getBoundingClientRect(), lines = snapLines(picks), key = `move:${Date.now()}`;
   return {
@@ -262,17 +344,16 @@ function freeDrag(picks, asKey) {
       if (!ev.altKey) { const s = snap(start, dx, dy, lines); dx = s.dx; dy = s.dy; drawGuides(s.g); } else drawGuides([]);
       st.commit(() => items.forEach((i) => {
         if (asKey) return st.setKey(st.activeAnim(), 'translate', state.timeline.time, `${Math.round(i.tx + dx)}px ${Math.round(i.ty + dy)}px`);
-        const s = (i.n.styles[state.bp] ||= {});
-        s[i.useR ? 'right' : 'left'] = px(i.x + (i.useR ? -dx : dx)); s[i.useB ? 'bottom' : 'top'] = px(i.y + (i.useB ? -dy : dy));
+        note = putX(i, i.x + dx); putY(i, i.y + dy);
       }), key);
     },
-    up() { drawGuides([]); st.endMerge(); },
+    up() { drawGuides([]); note = ''; st.endMerge(); },
   };
 }
 function snapLines(picks) {
   const p = M.parentOf(root(), picks[0].id), xs = [], ys = [];
   const add = (r) => { xs.push(r.left, r.left + r.width / 2, r.right); ys.push(r.top, r.top + r.height / 2, r.bottom); };
-  add((elOf(p.id)).getBoundingClientRect());
+  add((elOf(p.id)).getBoundingClientRect()); xs.push(doc.documentElement.clientWidth / 2);
   p.children.filter((c) => !picks.includes(c)).forEach((c) => { const el = elOf(c.id); if (el) add(el.getBoundingClientRect()); });
   return { xs, ys };
 }
@@ -288,9 +369,9 @@ const drawGuides = (g) => guides.replaceChildren(...g.map(([k, v]) => h('i', { c
 function startResize(e, dir) {
   e.stopPropagation();
   const n = st.primary(), el = elOf(n.id), cs = win.getComputedStyle(el), r = { w: el.offsetWidth || el.getBoundingClientRect().width, h: el.offsetHeight || el.getBoundingClientRect().height };
-  const pr = (el.offsetParent || doc.body).getBoundingClientRect(), loose = ['absolute', 'fixed'].includes(cs.position), left = parseFloat(cs.left) || 0, top = parseFloat(cs.top) || 0;
+  const pr = (el.offsetParent || doc.body).getBoundingClientRect(), loose = ['absolute', 'fixed'].includes(cs.position), at = loose ? spot(n) : null, top = parseFloat(cs.top) || 0;
   const host = (el.parentElement || doc.body), hs = win.getComputedStyle(host), innerW = host.clientWidth - parseFloat(hs.paddingLeft) - parseFloat(hs.paddingRight);
-  const unit = (v, prop, base) => { const u = parseUnit(st.cascaded(n, prop))?.u; return u === '%' ? `${round((v / base) * 100, 1)}%` : u === 'vw' ? `${round((v / win.innerWidth) * 100, 1)}vw` : u === 'vh' ? `${round((v / win.innerHeight) * 100, 1)}vh` : px(v); };
+  const unit = (v, prop, base) => { const u = parseUnit(st.cascaded(n, prop))?.u; return u === '%' ? `${round((v / base) * 100, 1)}%` : u === 'vw' ? `${round((v / win.innerWidth) * 100, 1)}vw` : u === 'vh' ? `${round((v / viewH) * 100, 1)}vh` : px(v); };
   const rad = ((parseFloat(cs.rotate) || 0) * Math.PI) / 180;
   drag(e, {
     cursor: getComputedStyle(e.target).cursor,
@@ -301,16 +382,22 @@ function startResize(e, dir) {
       if (ev.altKey) { w += w - r.w; hh += hh - r.h; }
       if (ev.shiftKey && dir.length === 2) hh = w * (r.h / r.w);
       w = Math.max(4, w); hh = Math.max(4, hh);
-      const m = {};
-      if (/[ew]/.test(dir)) { m.width = unit(w, 'width', loose ? pr.width : innerW); if (st.cascaded(n, 'max-width') && !recording()) m['max-width'] = 'none'; }
+      const m = {}; note = '';
+      if (/[ew]/.test(dir)) {
+        const most = loose ? at.W : innerW, inRow = !loose && hs.display.includes('flex') && hs.flexDirection.startsWith('row'), all = !inRow && !ev.altKey && (loose ? Math.abs(at.x) < 8 / zoom && Math.abs(w - most) < 10 / zoom : w > most - 10 / zoom);
+        m.width = all ? '100%' : unit(w, 'width', most); if (all) note = 'Full width';
+        // it may get smaller on a smaller screen, but never sticks out
+        if (!recording()) { if (!loose && !inRow) m['max-width'] = '100%'; else if (st.cascaded(n, 'max-width')) m['max-width'] = 'none'; }
+      }
       if (/[ns]/.test(dir)) { m.height = unit(hh, 'height', pr.height); if (!recording()) { if (st.cascaded(n, 'aspect-ratio')) m['aspect-ratio'] = 'auto'; if (parseFloat(cs.minHeight) > hh) m['min-height'] = '0'; } }
       if (loose && !recording()) {
-        if (dir.includes('w') || ev.altKey) m.left = px(left + (r.w - w) / (ev.altKey ? 2 : 1));
+        const x = at.x + (dir.includes('w') ? r.w - w : 0) / (ev.altKey ? 2 : 1) - (ev.altKey && !dir.includes('w') ? (w - r.w) / 2 : 0);
+        if (/[ew]/.test(dir) && !at.stretchX) Object.assign(m, hold(at, n.stick || st.sideOf(x, w, at.W), x, w), at.autoX ? { 'margin-left': '', 'margin-right': '' } : {});
         if (dir.includes('n') || ev.altKey) m.top = px(top + (r.h - hh) / (ev.altKey ? 2 : 1));
       }
       st.setStyles(m, `resize:${n.id}`);
     },
-    up: st.endMerge,
+    up: () => { note = ''; st.endMerge(); },
   });
 }
 function startRotate(e) {
@@ -357,7 +444,16 @@ function edgeScroll(ev) {
 }
 const isSection = (n) => n.type === 'section';
 function flowDrag(picks) {
-  const ghost = h('div', { class: 'ghost' }, icon(M.TYPES[picks[0].type].icon, 14), picks.length > 1 ? `${picks.length} elements` : picks[0].name);
+  const name = picks.length > 1 ? `${picks.length} elements` : picks[0].name, words = h('span', {}, name), ghost = h('div', { class: 'ghost' }, icon(M.TYPES[picks[0].type].icon, 14), words);
+  const from = picks.map((n) => elOf(n.id).getBoundingClientRect()), home = M.parentOf(root(), picks[0].id); let side = '', grab = null;
+  // dragged sideways without leaving its place, it lines up left, centre or right instead
+  const sideways = (dx, x) => {
+    if (!target || target.free || target.parent !== home || home === root() || picks.some((n) => !home.children.includes(n)) || Math.abs(dx) < 24) return '';
+    const i = home.children.indexOf(picks[0]), last = home.children.indexOf(picks.at(-1)); if (target.index < i || target.index > last + 1) return '';
+    const cs = win.getComputedStyle(cache.get(home.id).inner); if (!(cs.display === 'block' || (cs.display.includes('flex') && cs.flexDirection.startsWith('column')))) return '';
+    const l = target.box.left + parseFloat(cs.paddingLeft), w = target.box.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); if (from[0].width >= w - 1 && !M.isText(picks[0])) return '';
+    const k = Math.max(0, Math.min(2, Math.floor(((x - l) / w) * 3))); drawGuides([['v', l + (w * k) / 2]]); return ['left', 'centre', 'right'][k];
+  };
   document.body.append(ghost);
   picks.forEach((n) => { const e = elOf(n.id); e.style.opacity = '.35'; });
   let target = null;
@@ -365,14 +461,18 @@ function flowDrag(picks) {
     move(dx, dy, ev) {
       Object.assign(ghost.style, { left: `${ev.clientX + 12}px`, top: `${ev.clientY + 12}px` });
       edgeScroll(ev);
-      target = inFrame(ev) ? (({ x, y }) => dropAt(x, y, { section: picks.every(isSection), exclude: picks }))(toFrame(ev)) : null;
-      showDrop(target);
+      const at = toFrame(ev); grab ||= { x: at.x - dx, y: at.y - dy };
+      target = inFrame(ev) ? (({ x, y }) => dropAt(x, y, { section: picks.every(isSection), exclude: picks }))(at) : null;
+      drawGuides([]); side = sideways(dx, at.x); words.textContent = side ? `Line up ${side}` : name;
+      showDrop(side ? null : target);
     },
     up() {
-      ghost.remove(); showDrop(null);
+      ghost.remove(); showDrop(null); drawGuides([]);
       picks.forEach((n) => { elOf(n.id).style.opacity = ''; });
       if (!target) return;
-      if (target.free) picks.forEach((n, i) => st.floatIn(n, target.free.x + i * 20, target.free.y + i * 20));
+      if (side) return alignTo(side);
+      // it lands where it's held, not with its corner under the mouse
+      if (target.free) { st.commit(() => picks.forEach((n, i) => { const r = from[i]; st.floatIn(n, target.free.x - (grab.x - r.left), target.free.y - (grab.y - r.top), r.width, target.box.width); if (!n.styles.desktop.width && !M.isText(n)) n.styles.desktop.width = `${Math.ceil(r.width)}px`; }), 'drop-free'); }
       st.moveNodes(picks.map((n) => n.id), target.parent.id, target.index);
     },
   };
@@ -393,7 +493,7 @@ export function insertDrag(e, label, iconName, make, ready) {
       ghost.remove();
       if (!target) return;
       if (ready) await ready(ghost.node);
-      if (target.free) st.floatIn(ghost.node, target.free.x, target.free.y);
+      if (target.free) st.floatIn(ghost.node, target.free.x, target.free.y, parseUnit(ghost.node.styles.desktop.width)?.u === 'px' ? parseFloat(ghost.node.styles.desktop.width) : 0, target.box.width);
       if (target.parent === root() && !isSection(ghost.node) && win.getComputedStyle(doc.body).display === 'block' && !/fixed|absolute/.test(ghost.node.styles.desktop.position || '') && ghost.node.name !== 'Divider') {
         const n = ghost.node; ghost.node = M.N('section', 'Section', 'display:flex;flex-direction:column;gap:32px;padding:96px 6vw', { children: [n] });
       }

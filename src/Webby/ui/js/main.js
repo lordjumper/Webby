@@ -4,7 +4,7 @@ import * as st from './store.js';
 import * as C from './components.js';
 import { call } from './host.js';
 import { BREAKPOINTS } from './generate.js';
-import { initCanvas, setZoom, canvas, editText, isEditing, endEdit, dropPoint, showDrop, layout, elOf } from './canvas.js';
+import { initCanvas, setZoom, canvas, editText, isEditing, endEdit, dropPoint, showDrop, layout, elOf, alignTo, moveBy, isLoose, deskW, chosenW, setDeskW } from './canvas.js';
 import { initLeft, dropFiles, nodeFor } from './left.js';
 import { initInspector, showTab } from './inspector.js';
 import { initTimeline, toggleTimeline, play, step, keysPicked, pickKeys, pickAllKeys, deleteKeys, copyKeys, pasteKeys, nudgeKeys } from './timeline.js';
@@ -57,7 +57,7 @@ const fail = (e) => toast(e.message || String(e));
 async function boot() {
   await loadIcons();
   info = await call('app.info');
-  setTheme(info.dark); panels = { ...info.prefs?.panels };
+  setTheme(info.dark); panels = { ...info.prefs?.panels }; setTimeout(() => setDeskW(info.prefs?.wide));
   $('#app').hidden = false;
   await initCanvas($('#stage'));
   initLeft($('#left'), $('#rail')); initInspector($('#right')); initTimeline($('#timeline')); initCode($('#code')); initBoard($('#board')); initLogic($('#logic')); st.on('logic', (on) => logic(on)); st.on('try', preview);
@@ -126,6 +126,7 @@ function top() {
     h('div', { class: 'tl' }, h('button', { class: 'brand', title: 'Menu', onclick: (e) => menu(e.currentTarget, [['Back to start', start, { icon: 'arrow-left' }], ['Save', () => st.saveNow().catch(() => {}), { icon: 'save', key: 'Ctrl S' }], ['Versions', () => historyDialog().catch(fail), { icon: 'history' }], ['Show project folder', () => call('shell.folder'), { icon: 'folder-open' }], ['Page and site settings', () => st.emit('settings'), { icon: 'settings-2' }], ['Keyboard shortcuts', shortcuts, { icon: 'keyboard' }], '-', ...[['system', 'Match Windows'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => [l, async () => { const r = await call('app.theme', { theme: k }); info.theme = k; setTheme(r.dark); }, { on: info.theme === k }])]) }, icon('menu', 17)),
       h('strong', { class: 'clip' }, state.project.name), state.project.pages.length > 1 ? h('span', { class: 'dimtext clip' }, st.page().name) : null, h('button', { class: `savemark ${st.saveState}`, title: save[1], 'aria-label': save[1], onclick: () => st.saveNow().catch(() => {}) }, icon(save[0], 14))),
     h('div', { class: 'tc2' }, h('div', { class: 'seg' }, Object.entries(BREAKPOINTS).map(([k, b]) => h('button', { class: state.bp === k ? 'on' : '', title: b.label, 'aria-label': b.label, onclick: () => { st.setBp(k); sizePreview(); } }, icon({ desktop: 'monitor', tablet: 'tablet', mobile: 'smartphone' }[k], 16)))),
+      state.bp === 'desktop' && !boardOpen() && !logicOpen() ? h('button', { class: 'zoom wide', title: 'Page width. Try others to check your page fits them', onclick: (e) => menu(e.currentTarget, widths()) }, icon('move-horizontal', 14), `${deskW()}`) : null,
       previewing ? null : [state.project.dark?.on ? iconBtn(state.look ? 'sun' : 'moon', state.look ? 'Show the usual look' : 'Show the other look', () => st.setLook(state.look ? '' : 'other'), { on: !!state.look }) : null, langsOf(state.project).length ? h('button', { class: `zoom ${state.lang ? 'lit' : ''}`, title: 'Language you are editing', onclick: (e) => menu(e.currentTarget, [['', langName(state.project.lang || 'en')], ...langsOf(state.project).map((l) => [l.code, l.name])].map(([c, l]) => [l, () => st.setLang(c), { on: state.lang === c }]).concat(['-', ['Translate…', () => translateDialog(), { icon: 'languages' }]])) }, icon('languages', 14), (state.lang || state.project.lang || 'en').toUpperCase()) : null, iconBtn('layout-dashboard', 'See all pages (Ctrl Shift O)', () => board(), { on: boardOpen() }), iconBtn('undo-2', 'Undo', st.doUndo, { disabled: !st.canUndo() }), iconBtn('redo-2', 'Redo', st.doRedo, { disabled: !st.canRedo() }), boardOpen() || logicOpen() ? null : h('button', { class: 'zoom', title: 'Zoom (Ctrl + wheel)', onclick: (e) => menu(e.currentTarget, [['Fit', () => setZoom(0)], ['50%', () => setZoom(0.5)], ['75%', () => setZoom(0.75)], ['100%', () => setZoom(1)], ['150%', () => setZoom(1.5)]]) }, `${Math.round(canvas.zoom * 100)}%`)]),
     h('div', { class: 'tr' }, previewing ? [h('button', { class: 'btn', onclick: () => call('preview.browser', { name: previewing.name }).catch(fail) }, icon('external-link', 15), 'Open in browser'), h('button', { class: 'btn', onclick: exitPreview }, 'Back to editing')]
       : [boardOpen() || logicOpen() ? h('button', { class: 'btn', onclick: () => (logicOpen() ? logic(false) : board(false)) }, 'Back to editing') : [iconBtn('panel-left', 'Left panel', () => setPanel('left', !!panels.leftShut), { on: !panels.leftShut }), iconBtn('panel-right', 'Right panel', () => setPanel('right', !!panels.rightShut), { on: !panels.rightShut }), iconBtn('square-dashed-kanban', 'Animation timeline', () => toggleTimeline(), { on: state.timeline.open }), iconBtn('workflow', 'Logic: make the page react (Ctrl L)', () => logic(), { on: !!st.page().logic?.nodes.length }), iconBtn('code', 'Code', () => (codeOpen() ? closeCode() : openCode()), { on: codeOpen() })], h('button', { class: 'btn', title: 'Ctrl P', onclick: preview }, icon('play', 14), 'Preview')], h('button', { class: 'btn', title: 'Ctrl E', onclick: exportDialog }, 'Export'), h('button', { class: 'btn primary', title: 'Ctrl Shift P', onclick: publish }, 'Publish')));
@@ -144,7 +145,13 @@ async function preview(at) {
   $('#preview').replaceChildren(f); $('#preview').hidden = false; $('#app').classList.add('previewing');
   sizePreview(); top(); f.focus();
 }
-function sizePreview() { const f = $('#preview iframe'); if (f) f.style.width = state.bp === 'desktop' ? '100%' : `${BREAKPOINTS[state.bp].width}px`; }
+function sizePreview() {
+  const f = $('#preview iframe'); if (!f) return; const w = state.bp === 'desktop' ? deskW() : BREAKPOINTS[state.bp].width, z = Math.min(1, innerWidth / w);
+  Object.assign(f.style, { width: `${w}px`, height: `${100 / z}%`, transform: z < 1 ? `scale(${z})` : '' });
+}
+addEventListener('resize', () => { sizePreview(); if (state.project) topSoon(); });
+const setWide = (w) => { setDeskW(w); sizePreview(); top(); st.emit('sel'); info.prefs = { ...info.prefs, wide: w }; call('app.prefs', { prefs: info.prefs }).catch(() => {}); };
+const widths = () => [[`This window (${Math.max(1024, innerWidth)})`, 0], ['Small laptop (1280)', 1280], ['Laptop (1440)', 1440], ['Desktop (1920)', 1920], ['Large (2560)', 2560]].map(([l, w]) => [l, () => setWide(w), { on: chosenW() === w }]);
 function exitPreview() { if (!previewing) return; previewing = null; $('#preview').replaceChildren(); $('#preview').hidden = true; $('#app').classList.remove('previewing'); top(); layout(); }
 
 function publish() {
@@ -203,7 +210,7 @@ function contextMenu(at) {
   menu(at, isRoot ? [['Paste', paste, { key: 'Ctrl V', off: !state.clipboard }], ['Page settings', () => st.emit('settings')]] : [
     M.isText(n) ? ['Edit text', () => editText(n.id), { icon: 'pencil', key: 'Enter' }] : null, ['Animate', () => { tabTo('motion'); toggleTimeline(true); }, { icon: 'diamond' }], ['Logic', () => logic(true), { icon: 'workflow' }], ['Edit code', () => openCode('html', 'element'), { icon: 'code' }], '-',
     ['Copy', st.copy, { key: 'Ctrl C' }], ['Paste', paste, { key: 'Ctrl V', off: !state.clipboard }], ['Duplicate', st.duplicate, { key: 'Ctrl D' }], ['Copy style', st.copyStyle, { key: 'Ctrl Alt C' }], ['Paste style', st.pasteStyle, { key: 'Ctrl Alt V', off: !state.styleClip }], '-',
-    ['Group', st.group, { key: 'Ctrl G' }], n.children?.length ? ['Ungroup', st.ungroup, { key: 'Ctrl Shift G' }] : null, ['Bring forward', () => st.arrange('up'), { key: ']' }], ['Send backward', () => st.arrange('down'), { key: '[' }], ['Select parent', selectParent, { key: 'Esc' }],
+    ['Group', st.group, { key: 'Ctrl G' }], n.children?.length ? ['Ungroup', st.ungroup, { key: 'Ctrl Shift G' }] : null, ['Bring forward', () => st.arrange('up'), { key: ']' }], ['Send backward', () => st.arrange('down'), { key: '[' }], ['Centre across', () => alignTo('centre'), { key: 'Alt H', icon: 'align-center-vertical' }], ['Select parent', selectParent, { key: 'Esc' }],
     ['Save to my library', saveToLibrary, { icon: 'component' }], ['Save as my block', saveBlock, { icon: 'package' }], ...(n.comp ? [['Put on every page', () => putEverywhere(n), { icon: 'files', off: state.project.pages.length < 2 }], ['Unlink this copy', () => st.commit(() => C.unlink(n)), { icon: 'unlink' }]] : [['Make linked component', linkIt, { icon: 'link' }]]), '-', ['Delete', st.remove, { danger: true, key: 'Del' }]]);
 }
 function linkIt() {
@@ -220,7 +227,7 @@ function saveBlock() {
   dialog('Save as my block', h('label', { class: 'field' }, 'Name', i, h('small', {}, 'Only in this project. Find it in Library.')), [['Cancel', () => {}], ['Save', () => { st.commit(() => { state.project.blocks.push({ id: Date.now(), name: i.value.trim() || n.name, node: C.plain(n) }); }); toast('Saved to My blocks.'); st.emit('library'); }, 'primary']]); i.select();
 }
 const selectParent = () => { const p = M.parentOf(st.root(), st.primary().id); st.select(p && p !== st.root() ? p.id : []); };
-const SHORT = [['Next / previous project', 'Ctrl Tab / Ctrl Shift Tab'], ['Close this project', 'Ctrl W'], ['See all pages', 'Ctrl Shift O'], ['Logic', 'Ctrl L'], ['Select all keyframes, then all elements', 'Ctrl A'], ['Move selected keyframes', 'Left / Right, Shift for 10'], ['Hide or show side panels', 'Ctrl \\'], ['Undo / redo', 'Ctrl Z / Ctrl Y'], ['Copy, paste, duplicate', 'Ctrl C, V, D'], ['Copy / paste style', 'Ctrl Alt C / V'], ['Group / ungroup', 'Ctrl G / Ctrl Shift G'], ['Layer order', '[ and ]'], ['Edit text', 'Enter or double-click'], ['Select parent', 'Esc'], ['Nudge free layers', 'Arrow keys, Shift for 10'], ['Ignore snapping', 'Hold Alt while dragging'], ['Keep proportions', 'Hold Shift while resizing'], ['Timeline play', 'Space'], ['Previous / next frame', ', and .'], ['Preview', 'Ctrl P'], ['Export', 'Ctrl E'], ['Publish', 'Ctrl Shift P'], ['Zoom', 'Ctrl + wheel, Ctrl 0 to fit']];
+const SHORT = [['Next / previous project', 'Ctrl Tab / Ctrl Shift Tab'], ['Close this project', 'Ctrl W'], ['See all pages', 'Ctrl Shift O'], ['Logic', 'Ctrl L'], ['Select all keyframes, then all elements', 'Ctrl A'], ['Move selected keyframes', 'Left / Right, Shift for 10'], ['Hide or show side panels', 'Ctrl \\'], ['Undo / redo', 'Ctrl Z / Ctrl Y'], ['Copy, paste, duplicate', 'Ctrl C, V, D'], ['Copy / paste style', 'Ctrl Alt C / V'], ['Group / ungroup', 'Ctrl G / Ctrl Shift G'], ['Line up left, centre, right', 'Alt A, H, D'], ['Line up top, middle, bottom', 'Alt W, V, S'], ['Line up by hand', 'Drag sideways'], ['Layer order', '[ and ]'], ['Edit text', 'Enter or double-click'], ['Select parent', 'Esc'], ['Nudge free layers', 'Arrow keys, Shift for 10'], ['Ignore snapping', 'Hold Alt while dragging'], ['Keep proportions', 'Hold Shift while resizing'], ['Timeline play', 'Space'], ['Previous / next frame', ', and .'], ['Preview', 'Ctrl P'], ['Export', 'Ctrl E'], ['Publish', 'Ctrl Shift P'], ['Zoom', 'Ctrl + wheel, Ctrl 0 to fit']];
 const shortcuts = () => dialog('Keyboard shortcuts', h('dl', { class: 'keys' }, SHORT.map(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])));
 
 function onKey(e) {
@@ -247,6 +254,7 @@ function onKey(e) {
   if (c && k === 'y') return does(st.doRedo);
   if (c && k === '\\') return does(() => { const on = !!(panels.leftShut || panels.rightShut); setPanel('left', on); setPanel('right', on); });
   if (c && k === '0') return does(() => setZoom(0));
+  const line = e.altKey && !c && { KeyA: 'left', KeyH: 'centre', KeyD: 'right', KeyW: 'top', KeyV: 'middle', KeyS: 'bottom' }[e.code]; if (line && state.sel.length) return does(() => alignTo(line));
   if (c && e.altKey && k === 'c') return does(st.copyStyle);
   if (c && e.altKey && k === 'v') return does(st.pasteStyle);
   const keys = keysPicked();
@@ -275,6 +283,7 @@ function onKey(e) {
 function nudge([x, y], n) {
   const cs = canvas.win.getComputedStyle(elOf(st.primary().id));
   if (!['absolute', 'fixed', 'relative'].includes(cs.position)) return st.arrange(x + y > 0 ? 'up' : 'down');
+  if (isLoose(st.primary())) return st.commit(() => st.selected().filter(isLoose).forEach((s) => moveBy(s, x * n, y * n)), `nudge:${state.sel}`);
   st.commit(() => st.selected().forEach((s) => { const c = canvas.win.getComputedStyle(elOf(s.id)), o = (s.styles[state.bp] ||= {}); if (x) o.left = `${Math.round((parseFloat(c.left) || 0) + x * n)}px`; if (y) o.top = `${Math.round((parseFloat(c.top) || 0) + y * n)}px`; }), `nudge:${state.sel}`);
 }
 

@@ -3,7 +3,7 @@ import * as M from './model.js';
 import * as st from './store.js';
 import * as C from './components.js';
 import { FONTS, STATES, BREAKPOINTS, EASINGS } from './generate.js';
-import { computed, playOnce, elOf, editText } from './canvas.js';
+import { computed, playOnce, elOf, editText, alignTo, stickTo, sideNow, moveTo, spotOf } from './canvas.js';
 import { num, seg, select, toggle, range, text, color, gradient, parseGradient, fontPicker, row, cols, iconBtn, popover, closePopover, menu, toast, confirmBox } from './controls.js';
 import { pickAsset, importAssets } from './left.js';
 import { openCode } from './code.js';
@@ -72,9 +72,10 @@ function design(n, isRoot) {
     ]),
     isRoot ? null : section('pos', 'Position', [
       prop('Place', 'position', SEL('position', [['static', 'In the flow'], ['relative', 'In flow, can offset'], ['absolute', 'Free (layered)'], ['sticky', 'Sticky'], ['fixed', 'Fixed to screen']])),
-      loose ? alignBar(n) : null,
-      pos !== 'static' ? [cols(N('L', 'left'), N('T', 'top')), cols(N('R', 'right'), N('B', 'bottom')), cols(N('Layer', 'z-index', { unit: '' }), h('div', { class: 'seg' }, [['back', 'send-to-back', 'Send to back'], ['down', 'arrow-down', 'Send backward'], ['up', 'arrow-up', 'Bring forward'], ['front', 'bring-to-front', 'Bring to front']].map(([k, i, t]) => h('button', { title: t, 'aria-label': t, onclick: () => st.arrange(k) }, icon(i, 15)))))] : null,
-      !loose && p && !M.isFree(p) ? prop('Align', 'align-self', SEG('align-self', [['flex-start', 'align-start-vertical', 'Start'], ['center', 'align-center-vertical', 'Centre'], ['flex-end', 'align-end-vertical', 'End'], ['stretch', 'stretch-horizontal', 'Stretch']])) : null,
+      n.live ? null : lineUp(n, p, loose),
+      loose ? row('Stays with', seg({ value: sideNow(n), off: false, options: [['left', null, 'Left'], ['centre', null, 'Centre'], ['right', null, 'Right']], set: stickTo })) : null,
+      pos !== 'static' ? [cols(loose && /50%|vw|auto|^$/.test(cascaded(n, 'left')) && elOf(n.id) ? num({ label: 'L', title: 'left', value: `${Math.round(spotOf(n).x)}px`, set: (v) => (/^-?[\d.]+px$|^0$/.test(v) ? moveTo(n, parseFloat(v)) : setStyle('left', v)) }) : N('L', 'left'), N('T', 'top')), cols(N('R', 'right'), N('B', 'bottom')), cols(N('Layer', 'z-index', { unit: '' }), h('div', { class: 'seg' }, [['back', 'send-to-back', 'Send to back'], ['down', 'arrow-down', 'Send backward'], ['up', 'arrow-up', 'Bring forward'], ['front', 'bring-to-front', 'Bring to front']].map(([k, i, t]) => h('button', { title: t, 'aria-label': t, onclick: () => st.arrange(k) }, icon(i, 15)))))] : null,
+      !loose && p && !M.isFree(p) ? prop('Within', 'align-self', SEG('align-self', [['flex-start', 'align-start-vertical', 'Start'], ['center', 'align-center-vertical', 'Centre'], ['flex-end', 'align-end-vertical', 'End'], ['stretch', 'stretch-horizontal', 'Stretch']])) : null,
       p && /grid/.test(computed(p.id, 'display')) ? cols(N('Cols', 'grid-column', { unit: '' }), N('Rows', 'grid-row', { unit: '' })) : null,
       p && /flex/.test(computed(p.id, 'display')) ? cols(N('Grow', 'flex-grow', { unit: '' }), N('Shrink', 'flex-shrink', { unit: '' })) : null,
     ]),
@@ -121,7 +122,7 @@ function moveNum(label, i) {
 function layoutSec(n) {
   const disp = ph('display'), dir = ph('flex-direction'), mode = M.isFree(n) ? 'free' : disp.includes('grid') ? 'grid' : disp.includes('flex') ? (dir.startsWith('row') ? 'row' : 'stack') : disp === 'none' ? 'none' : 'block';
   const set = (m) => {
-    if (m === 'free') { const el = elOf(n.id), hh = el.offsetHeight; st.commit(() => { n.free = true; Object.assign(n.styles.desktop, { position: cascaded(n, 'position') || 'relative' }); if (!n.children.length || !n.styles.desktop.height) n.styles.desktop.height = `${Math.max(hh, 320)}px`; const base = el.getBoundingClientRect(); n.children.forEach((c) => { const r = elOf(c.id)?.getBoundingClientRect(); if (r) { st.floatIn(c, r.left - base.left, r.top - base.top); c.styles.desktop.width = `${Math.round(r.width)}px`; } }); }); return; }
+    if (m === 'free') { const el = elOf(n.id), hh = el.offsetHeight; st.commit(() => { n.free = true; Object.assign(n.styles.desktop, { position: cascaded(n, 'position') || 'relative' }); if (!n.children.length || !n.styles.desktop.height) n.styles.desktop.height = `${Math.max(hh, 320)}px`; const base = el.getBoundingClientRect(); n.children.forEach((c) => { const r = elOf(c.id)?.getBoundingClientRect(); if (r) { st.floatIn(c, r.left - base.left, r.top - base.top, r.width, base.width); c.styles.desktop.width = `${Math.round(r.width)}px`; } }); }); return; }
     st.commit(() => { if (n.free) { delete n.free; n.children.forEach(st.unfloat); } });
     setStyles(m === 'grid' ? { display: 'grid', 'grid-template-columns': cascaded(n, 'grid-template-columns') || 'repeat(3, minmax(0, 1fr))', gap: cascaded(n, 'gap') || '24px' } : m === 'none' ? { display: 'none' } : m === 'block' ? { display: 'block' } : { display: 'flex', 'flex-direction': m === 'row' ? 'row' : 'column', gap: cascaded(n, 'gap') || '16px' });
   };
@@ -135,12 +136,12 @@ function layoutSec(n) {
     mode === 'grid' ? [cols(num({ label: 'Columns', value: count || '', ph: '–', unit: '', min: 1, max: 12, set: (v) => setStyle('grid-template-columns', v ? `repeat(${Math.max(1, parseInt(v) || 1)}, minmax(0, 1fr))` : '') }), N('Gap', 'gap', { min: 0 })), prop('Tracks', 'grid-template-columns', text({ value: ownStyle(n, 'grid-template-columns'), ph: 'e.g. 2fr 1fr', mono: true, set: (v) => setStyle('grid-template-columns', v) })), prop('Align', 'align-items', SEL('align-items', [['stretch', 'Stretch'], ['start', 'Top'], ['center', 'Centre'], ['end', 'Bottom']]))] : null,
   ]);
 }
-function alignBar(n) {
-  const go = (m) => setStyles(m);
-  return h('div', { class: 'seg' }, [
-    ['align-start-vertical', 'Left edge', { left: '0px', right: '', translate: '' }], ['align-center-vertical', 'Centre across', { left: '0px', right: '0px', 'margin-left': 'auto', 'margin-right': 'auto' }], ['align-end-vertical', 'Right edge', { right: '0px', left: 'auto' }],
-    ['align-start-horizontal', 'Top edge', { top: '0px', bottom: '' }], ['align-center-horizontal', 'Centre down', { top: '0px', bottom: '0px', 'margin-top': 'auto', 'margin-bottom': 'auto', height: cascaded(n, 'height') || 'fit-content' }], ['align-end-horizontal', 'Bottom edge', { bottom: '0px', top: 'auto' }], ['maximize', 'Fill parent', { top: '0px', left: '0px', right: '0px', bottom: '0px', width: '100%', height: '100%' }],
-  ].map(([i, t, m]) => h('button', { title: t, 'aria-label': t, onclick: () => go(m) }, icon(i, 15))));
+const LINES = [['left', 'align-start-vertical', 'Left (Alt A)'], ['centre', 'align-center-vertical', 'Centre across (Alt H)'], ['right', 'align-end-vertical', 'Right (Alt D)'], ['top', 'align-start-horizontal', 'Top (Alt W)'], ['middle', 'align-center-horizontal', 'Middle (Alt V)'], ['bottom', 'align-end-horizontal', 'Bottom (Alt S)'], ['fill', 'maximize', 'Fill']];
+function lineUp(n, p, loose) {
+  // up and down only means something when the box has a way to do it
+  const plain = !loose && p && !/flex|grid/.test(computed(p.id, 'display'));
+  const some = (keys) => h('div', { class: 'seg' }, LINES.filter(([k]) => keys.includes(k)).map(([k, i, t]) => { const say = k === 'fill' ? (loose ? 'Fill the box it’s in' : 'Full width') : t; return h('button', { title: say, 'aria-label': say, onclick: () => alignTo(k) }, icon(i, 15)); }));
+  return [row('Line up', some(['left', 'centre', 'right', 'fill'])), plain ? null : row('Up and down', some(['top', 'middle', 'bottom']))];
 }
 let link = true;
 function spacing() {
