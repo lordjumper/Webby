@@ -34,12 +34,12 @@ async function load(focus) {
   if (scope === 'output') { try { files = (await finishSite()).files; } catch (e) { toast(e.message); files = buildSite().files; } }
   if (scope === 'output' && !files.some((f) => f.path === out)) out = files[0].path;
   const what = scope === 'output' ? 'Exactly what gets exported. Read only.' : lang === 'head' ? 'Goes inside <head>.' : lang === 'html' ? (el && n !== root() ? `<${n.tag || M.TYPES[n.type].tag} class="${n.cls}">` : 'Everything on this page.') : lang === 'css' ? (el ? `Applies to .${n.cls}. Use & for nesting, e.g. &:hover { … }` : 'Normal CSS. Theme colours are var(--accent) and so on.') : el ? 'Runs with el set to this element.' : 'Runs once when the page is ready.';
-  host.querySelector('.code-bar').replaceChildren(
+  host.querySelector('.code-bar').replaceChildren(...[
     seg({ value: scope, off: false, options: [['element', null, 'Element'], ['page', null, 'Page'], ['site', null, 'Site'], ['output', null, 'Output']], set: (v) => { if (dirtyHtml) applyHtml(); scope = v; load(true); } }),
     scope === 'output' ? select({ value: out, options: files.map((f) => f.path), set: (v) => { out = v; load(); } }) : seg({ value: lang, off: false, options: [...(scope === 'site' ? [] : [['html', null, 'HTML']]), ['css', null, 'CSS'], ['js', null, 'JS'], ...(el ? [] : [['head', null, 'Head']])], set: (v) => { if (dirtyHtml) applyHtml(); lang = v; load(true); } }),
     h('span', { class: 'hint clip grow' }, what),
     scope !== 'output' && lang === 'html' ? h('button', { class: 'btn small primary apply', disabled: true, onclick: applyHtml }, 'Apply') : null,
-    iconBtn('x', 'Close code', closeCode));
+    iconBtn('x', 'Close code', closeCode)].filter(Boolean));
   boundTo = holder();
   if (scope === 'output') return ed.set(files.find((f) => f.path === out).text, out.split('.').pop(), true);
   if (el && n === root() && lang !== 'html') { ed.set(lang === 'css' ? '' : '', lang, true); host.querySelector('.hint').textContent = 'Select an element first, or switch to Page or Site.'; return; }

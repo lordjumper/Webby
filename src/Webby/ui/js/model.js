@@ -51,7 +51,7 @@ export const contains = (node, id) => !!find(node, id);
 export function classNames(project) { const s = new Set(); project.pages.forEach((p) => walk(p.root, (n) => { s.add(n.cls); })); return s; }
 
 export function adopt(project, node, { keepIds = false } = {}) {
-  const used = classNames(project), ids = {};
+  const used = classNames(project).add('js'), ids = {}; // the page itself gets class js
   walk(node, (n) => {
     if (!keepIds) { const id = uid(); ids[n.id] = id; n.id = id; }
     const base = slug(n.cls ? n.cls.replace(/-\d+$/, '') : n.name) || n.type;
