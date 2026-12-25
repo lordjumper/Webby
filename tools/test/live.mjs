@@ -92,7 +92,8 @@ try {
   ok('a published site keeps its own policy and seals the copy', !pack.err && /\/live\/\(\.\*\)/.test(pack.v) && /sandbox allow-scripts/.test(pack.v) && /http-equiv="Content-Security-Policy" content="default-src/.test(pack.h) && /frame-src [^;]*'self'/.test(pack.h), pack);
 
   // editing in the app
-  await a.ev(`st.select([st.root().children[0].id]); return 1`); await sleep(500); await a.ev(`[...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Edit words and pictures').click(); return 1`);
+  await a.ev(`st.select([st.root().children[0].id]); return 1`); await sleep(500); await a.ev(`[...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Edit the page').click(); return 1`);
+  await a.ev(`[...document.querySelectorAll('.live-bar [role=tab]')].find((x) => x.textContent === 'Words').click(); return 1`);
   const listed = await until(`return document.querySelectorAll('.live-rows [data-word]').length > 3 && [...document.querySelectorAll('.live-rows [data-word]')].map((x) => x.dataset.word)`);
   ok('the page’s words are listed for editing', listed?.includes('Moving words') && listed.includes('Second page') && !listed.includes('My own words'), listed);
   await a.shot('edit.png');

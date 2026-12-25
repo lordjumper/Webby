@@ -11,7 +11,7 @@ clean(T); mkdirSync(T, { recursive: true });
 let good = 0, bad = 0;
 const ok = (name, cond, got) => { cond ? good++ : bad++; console.log(`${cond ? 'ok  ' : 'FAIL'} ${name}${cond || got === undefined ? '' : `  -> ${JSON.stringify(got)?.slice(0, 700)}`}`); };
 const J = JSON.stringify, types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.webp': 'image/webp' };
-const read = (f) => readFileSync(f, 'utf8'), all = (dir) => readdirSync(dir, { recursive: true }).map((f) => join(dir, String(f))).filter((f) => !/WebView2/.test(f) && statSync(f, { throwIfNoEntry: false })?.isFile());
+const read = (f) => readFileSync(f, 'utf8'), all = (dir) => readdirSync(dir, { recursive: true }).map((f) => join(dir, String(f))).filter((f) => !/WebView2|ImportBrowser/.test(f) && statSync(f, { throwIfNoEntry: false })?.isFile());
 
 function zip(files) {
   const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; }), crc = (b) => { let c = ~0; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };

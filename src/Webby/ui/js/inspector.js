@@ -61,7 +61,8 @@ function design(n, isRoot) {
   const cont = M.isContainer(n), txt = M.isText(n), p = isRoot ? null : M.parentOf(root(), n.id);
   const pos = ph('position'), loose = ['absolute', 'fixed'].includes(pos);
   return [
-    n.type === 'live' && section('t', 'Copied page', [h('button', { class: 'btn small', onclick: () => editLive(n) }, icon('pencil', 14), 'Edit words and pictures'), h('p', { class: 'hint' }, 'This page runs its own code in a sealed frame, so its animations and 3D work. It can’t see the rest of your site or reach the internet, so its forms don’t send.')]),
+    n === st.root() && n.children.some((x) => x.live?.only) && section('t', 'Moving background', [h('button', { class: 'btn small', onclick: () => editLive(n.children.find((x) => x.live?.only)) }, icon('sparkles', 14), 'Edit the effect')]),
+    n.type === 'live' && section('t', 'Copied page', [h('button', { class: 'btn small', onclick: () => editLive(n) }, icon('pencil', 14), n.live.only ? 'Edit the effect' : 'Edit the page'), h('p', { class: 'hint' }, n.live.only ? 'This runs the original site’s own drawing. You can change its colours, size, amount and speed.' : 'Change its 3D, colours, layout, words, pictures and code. The page runs in a sealed frame: it can’t see the rest of your site or reach the internet, so its forms don’t send.')]),
     cont && layoutSec(n),
     isRoot ? null : section('size', 'Size', [
       cols(N('W', 'width'), N('H', 'height')), cols(N('Min W', 'min-width'), N('Max W', 'max-width')), cols(N('Min H', 'min-height'), N('Max H', 'max-height')),

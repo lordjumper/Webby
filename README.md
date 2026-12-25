@@ -56,7 +56,8 @@ Needs 64-bit Windows 10 (1809 or later) or Windows 11. The setup file isn't sign
 ## Good to know
 
 - Projects are saved in `Documents\Webby Projects`. Components you save stay on your PC.
-- There are two ways to bring in a site. **Copy it exactly** keeps its animations and 3D, and lets you change words and pictures. **Take it apart** turns it into elements you can move and restyle, but complex animation and 3D become still pictures.
+- There are two ways to bring in a site. **Copy it exactly** keeps its animations and 3D. **Take it apart** turns it into elements you can move and restyle; a moving background keeps running, but other complex animation is simplified.
+- Double-click an exact copy to change it: 3D shapes, materials, lights and cameras (sites made with three.js), any element's look, colours and fonts across the page, words, links, pictures, videos, speed, and the code itself.
 - An exact copy runs in a sealed frame. It can't see the rest of your site or reach the internet, so its forms and live data don't work. It needs a web host; it won't run by double-clicking the file.
 - Links between copied pages work. Links to pages you didn't copy do nothing, unless you turn on **Open the original site** in the page settings.
 - Only import sites you own or have permission to copy.

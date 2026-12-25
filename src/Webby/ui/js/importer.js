@@ -20,7 +20,7 @@ export async function importDialog({ enter }) {
     const got = await call('import.page', { url, show: !!show }), doc = parse(got.html), first = { url: got.url, name: 'Home', on: true, page: got }, rest = linksIn(doc, got.url).filter((l) => clean(l.url) !== clean(got.url)).slice(0, 60);
     if (new URL(got.url).pathname.replace(/\/$/, '')) first.name = nameFrom(got.url);
     offer([first, ...rest.map((l) => ({ ...l, on: !show && !got.blocked && rest.length <= 6 }))], doc.title.split(/[|–—·]/)[0].trim() || new URL(got.url).host, webGo);
-    found.again = got.url; found.blocked = got.blocked; found.can = !got.plain && !!got.main; how = found.suits = found.can && got.alive ? 'live' : 'build';
+    found.again = got.url; found.blocked = got.blocked; found.can = !got.plain && !!got.main; found.moving = !!got.layer; how = found.suits = found.can && got.alive ? 'live' : 'build';
   };
   const run = async (label, fn) => { if (busy) return; busy = label; draw(); try { await fn(); } catch (e) { toast(e.message || String(e)); } finally { busy = ''; if (body.isConnected) draw(); } };
   const offer = (list, name, go) => { found = { list, name, go }; };
@@ -43,7 +43,7 @@ export async function importDialog({ enter }) {
     if (found) {
       return body.replaceChildren(found.blocked ? h('p', { class: 'imp-warn' }, 'This site is checking for robots, so Webby only sees the check. Open it in a window, pass the check yourself, then bring it in.') : '', h('p', {}, found.list.length > 1 ? 'Choose what to bring in.' : 'Found one page.'),
         h('div', { class: 'imp-pages' }, found.list.map((p) => h('label', {}, h('input', { type: 'checkbox', checked: p.on, onchange: (e) => { p.on = e.target.checked; } }), h('span', {}, p.name), h('small', {}, p.note || p.url.replace(/^https?:\/\//, ''))))),
-        found.can ? h('div', { class: 'imp-how', role: 'radiogroup', 'aria-label': 'How to bring it in' }, [['live', 'Copy it exactly', 'Looks and moves like the original, 3D included. You can change its words and pictures.'], ['build', 'Take it apart', 'For redesigning it. Move, restyle and add anything, but 3D and complex animation become still pictures.']].map(([k, a, b]) => h('button', { class: how === k ? 'on' : '', role: 'radio', 'aria-checked': String(how === k), onclick: () => { how = k; draw(); } }, h('strong', {}, a), h('small', {}, b), k === found.suits ? h('small', { class: 'imp-best' }, 'Suggested for this page') : ''))) : '',
+        found.can ? h('div', { class: 'imp-how', role: 'radiogroup', 'aria-label': 'How to bring it in' }, [['live', 'Copy it exactly', 'Looks and moves like the original. You can change its 3D, colours, words, pictures and code, but not move sections around.'], ['build', 'Take it apart', found.moving ? 'For redesigning it. Move, restyle and add anything. Its moving background keeps running, with its own controls.' : 'For redesigning it. Move, restyle and add anything, but complex animation becomes simpler.']].map(([k, a, b]) => h('button', { class: how === k ? 'on' : '', role: 'radio', 'aria-checked': String(how === k), onclick: () => { how = k; draw(); } }, h('strong', {}, a), h('small', {}, b), k === found.suits ? h('small', { class: 'imp-best' }, 'Suggested for this page') : ''))) : '',
         found.can && how === 'live' ? '' : h('p', { class: 'hint' }, from === 'figma' ? 'Text, colours, layout and pictures come across. Prototype links and animations don’t.' : 'Layout, text, pictures, fonts and hover styles come across. Menus, tabs, accordions and sliders are rebuilt where Webby recognises them. Other scripts are left out.'),
         found.again ? h('button', { class: 'btn small', onclick: () => { const u = found.again; run('Waiting for you to choose Use this page', () => open(u, true)); } }, icon('app-window', 14), 'Open it in a window first') : '',
         h('button', { class: 'btn small', onclick: () => { found = null; draw(); } }, 'Choose something else'));
@@ -129,7 +129,8 @@ async function webGo(picked, tell, fresh, live) {
   if (!loaded.length) throw new Error('None of those pages could be opened.');
   const copied = [...new Set(loaded.filter((p) => !p.got.plain && !/\.invalid$/.test(new URL(p.url).hostname)).map((p) => siteOf(p.url)))];
   if (live) return liveGo(loaded, tell, fresh, missing, get, copied);
-  const faces = [];
+  const faces = [], moving = loaded.filter((p) => p.got.layer && p.got.main && !p.got.plain);
+  const running = new Map(); if (moving.length) try { (await keepPages(moving, tell)).forEach((k) => running.set(k.id, k.node)); } catch { }
   for (const p of loaded) {
     tell(`Rebuilding ${p.name}`);
     const doc = parse(p.html), desc = doc.querySelector('meta[name=description i]')?.getAttribute('content') || '';
@@ -137,6 +138,7 @@ async function webGo(picked, tell, fresh, live) {
     const extra = p.got.data || {}, swap = (v) => (typeof v === 'string' ? v.replace(/https:\/\/capture\.invalid\/(d\d+)/g, (_, k) => extra[k] || '') : v);
     if (Object.keys(extra).length) { r.sections.forEach((s) => M.walk(s, (n) => { for (const k of ['src', 'poster']) if (n.attrs[k]) n.attrs[k] = swap(n.attrs[k]); })); r.files = new Set([...r.files].map(swap).filter(Boolean)); }
     if (p.got.back && !r.body.desktop['background-color']) r.body.desktop['background-color'] = p.got.back;
+    if (running.has(p.id)) addLayer(r, running.get(p.id), p.got.layer);
     if (p.got.cursor) r.cursor = p.got.cursor; r.smooth = p.got.smooth;
     if (r.words < 20 && r.count < 3) { missing.push(`${p.name} (nothing on it could be read)`); continue; }
     faces.push(...r.faces.map((f) => ({ family: f.getPropertyValue('font-family').replace(/["']/g, ''), src: f.getPropertyValue('src'), weight: f.getPropertyValue('font-weight'), style: f.getPropertyValue('font-style'), range: f.getPropertyValue('unicode-range') })));
@@ -160,6 +162,15 @@ async function webGo(picked, tell, fresh, live) {
   const plain = loaded.filter((p) => p.got.plain);
   return [`${pages.length} page${pages.length > 1 ? 's' : ''} brought in.`, missing.length ? `Left out: ${missing.join(', ')}.` : '', plain.length ? `${plain.map((p) => p.name).join(', ')} came in without its scripts running, so parts may be missing. ${plain[0].got.plain}` : '', lost ? `${lost} file${lost > 1 ? 's' : ''} couldn’t be fetched.` : ''].filter(Boolean).join(' ');
 }
+const LAYER = 'https://capture.invalid/layer';
+function addLayer(r, node, at) {
+  Object.assign(node, { name: at.back ? 'Moving background' : 'Moving picture' }); Object.assign(node.live, { only: true }); node.attrs.title = node.name; r.files.delete(LAYER);
+  let put = false; const look = (list) => list.forEach((n, i) => { if (n.attrs?.src === LAYER) { if (put) return; put = true; node.styles = structuredClone(n.styles); list[i] = node; } else look(n.children || []); }); look(r.sections);
+  const s = node.styles.desktop; for (const m of Object.values(node.styles)) delete m['object-fit'];
+  if (!put) { r.sections.unshift(node); for (const k of Object.keys(s)) delete s[k]; }
+  if (at.back) Object.assign(s, { position: 'fixed', top: '0', left: '0', width: '100%', height: '100vh', 'z-index': s['z-index'] || String(at.z || 0) }); else if (!put) Object.assign(s, { width: '100%', height: `${at.h}px` });
+  Object.assign(s, { border: '0', display: 'block', 'background-color': 'transparent', 'pointer-events': 'none' });
+}
 async function liveGo(loaded, tell, fresh, missing, get, copied) {
   const bad = loaded.filter((p) => !p.got.main || p.got.plain), kept = await keepPages(loaded.filter((p) => !bad.includes(p)), tell), stills = await get(kept.map((p) => p.got.still).filter(Boolean));
   const pages = kept.map((p) => {
@@ -168,7 +179,7 @@ async function liveGo(loaded, tell, fresh, missing, get, copied) {
     return { id: p.id, from: clean(p.url), name: p.name, slug: slug(nameFrom(p.url)), title: (p.got.title || doc.title).slice(0, 120), desc: (doc.querySelector('meta[name=description i]')?.getAttribute('content') || '').slice(0, 300), sections: [p.node], body: { desktop: { margin: '0', ...(p.got.back ? { 'background-color': p.got.back } : {}) } } };
   });
   addPages(pages, fresh, copied); if (fresh) st.commit(() => { state.project.smooth = false; });
-  return [`${pages.length} page${pages.length > 1 ? 's' : ''} copied and running.`, 'Select one and choose Edit words and pictures to change it.', missing.length || bad.length ? `Left out: ${[...missing, ...bad.map((p) => p.name)].join(', ')}.` : ''].filter(Boolean).join(' ');
+  return [`${pages.length} page${pages.length > 1 ? 's' : ''} copied and running.`, 'Double-click one to change it.', missing.length || bad.length ? `Left out: ${[...missing, ...bad.map((p) => p.name)].join(', ')}.` : ''].filter(Boolean).join(' ');
 }
 const collect = (sections) => { const out = []; sections.forEach((s) => M.walk(s, (n) => { out.push(n.styles); })); return out; };
 

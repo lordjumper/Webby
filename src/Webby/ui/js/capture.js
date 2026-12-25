@@ -7,9 +7,12 @@ globalThis.webbyCapture = (() => {
   const COOKIES = '#onetrust-consent-sdk, #CybotCookiebotDialog, #CybotCookiebotDialogBodyUnderlay, #usercentrics-root, #didomi-host, .cc-window, .cky-consent-container, .cky-overlay, #cookie-law-info-bar, .osano-cm-window, #truste-consent-track, #iubenda-cs-banner, .termly-styles-root, #hs-eu-cookie-confirmation, #shopify-pc__banner, #qc-cmp2-container';
   const LOADER = /pre-?load|loader|loading|splash|intro|curtain|page-?transition|transition-|cover/i;
   const gone = new Set(), shown = new Set(), hiddenBefore = new Set(), drift = new Map(), panels = new Map(), added = new Map();
-  let shots = [];
+  let shots = [], layer = null;
 
   const fills = (el) => { const r = el.getBoundingClientRect(); return r.width >= W() * 0.9 && r.height >= V() * 0.85 && r.top < V() * 0.1 && r.left < W() * 0.1; };
+  // everyday styling classes such as transition-opacity and bg-cover don't make something a loading screen
+  const named = (el) => LOADER.test(`${el.id} ${el.getAttribute('class') || ''}`.replace(/\S*(\btransition-(all|colors|opacity|shadow|transform|none|\[)|(object|bg)-cover)\S*/g, ' '));
+  const drawn = (el) => el.localName === 'canvas' && (cs(el).pointerEvents === 'none' || (+cs(el).zIndex || 0) < 10);
   // a screen-sized layer with next to nothing in it, sitting on top of real content
   function cover() {
     for (const [x, y] of [[0.5, 0.5], [0.2, 0.2], [0.8, 0.8]]) {
@@ -17,9 +20,10 @@ globalThis.webbyCapture = (() => {
       for (let el = pile[0]; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
         const s = cs(el); if (s.position !== 'fixed' && s.position !== 'absolute') continue;
         if (!fills(el) || +s.opacity < 0.05) continue;
-        const name = `${el.id} ${el.getAttribute('class') || ''}`, words = text(el).length, media = el.querySelector('video, iframe, canvas');
+        if (drawn(el)) continue;
+        const words = text(el).length, media = el.querySelector('video, iframe, canvas');
         const rest = text(document.body).length - words, top = (+s.zIndex || 0) >= 10;
-        if (rest > 200 && words < 120 && (LOADER.test(name) || (top && s.position === 'fixed' && !media && words < 60))) return el;
+        if (rest > 200 && words < 120 && (named(el) || (top && s.position === 'fixed' && !media && words < 60))) return el;
       }
     }
     return null;
@@ -85,7 +89,7 @@ globalThis.webbyCapture = (() => {
   async function prepare() {
     cookies();
     for (let i = 0; i < 4; i++) { const c = cover(); if (!c) break; gone.add(c); c.style.setProperty('display', 'none', 'important'); }
-    for (const el of all('body *')) if (cs(el).position === 'fixed' && LOADER.test(`${el.id} ${el.getAttribute('class') || ''}`) && el.offsetWidth >= W() * 0.9 && el.offsetHeight >= V() * 0.85 && text(el).length < 120 && !el.querySelector('nav, h1, form')) { gone.add(el); el.style.setProperty('display', 'none', 'important'); }
+    for (const el of all('body *')) if (cs(el).position === 'fixed' && !drawn(el) && named(el) && el.offsetWidth >= W() * 0.9 && el.offsetHeight >= V() * 0.85 && text(el).length < 120 && !el.querySelector('nav, h1, form')) { gone.add(el); el.style.setProperty('display', 'none', 'important'); }
     all('img[loading=lazy], iframe[loading=lazy]').forEach((x) => { x.loading = 'eager'; });
 
     const rows = all('body *').filter((el) => el.childElementCount > 1 && el.scrollWidth > (el.parentElement?.clientWidth || 0) * 1.1 && cs(el).transform !== 'none').slice(0, 60), was = rows.map(shiftOf), at = performance.now();
@@ -103,13 +107,20 @@ globalThis.webbyCapture = (() => {
     for (let i = 14; i >= 0; i--) { s.scrollTo({ top: (y * i * i) / 196, behavior: 'instant' }); await sleep(60); }
     dispatchEvent(new Event('scroll')); await sleep(900);
 
-    await openPanels();
+    await openPanels(); layer = layerOf();
     shots = [...all('canvas'), ...all('video')].filter((el) => {
       const r = el.getBoundingClientRect(); if (r.width < 60 || r.height < 60 || cs(el).visibility === 'hidden' || !el.checkVisibility?.()) return false;
       if (el.localName === 'video') return !web(el.currentSrc || el.src || '') && !web(abs(el.dataset.src || '')) && el.readyState > 1;
       return !twin(el);
     });
     return shots.map((_, i) => i);
+  }
+  // the biggest drawing the page keeps repainting
+  function layerOf() {
+    const c = all('canvas').map((x) => [x, x.getBoundingClientRect()]).filter(([x, r]) => x.width * x.height > 40000 && r.width > W() * 0.4 && r.height > V() * 0.3 && !gone.has(x) && cs(x).display !== 'none' && !twin(x)).sort((a, b) => b[1].width * b[1].height - a[1].width * a[1].height)[0]; if (!c) return null;
+    const [x, r] = c; let fixed = false, z = 0; for (let p = x; p && p !== document.body; p = p.parentElement) { const s = cs(p); if (s.position === 'fixed') fixed = true; if (s.zIndex !== 'auto') z = +s.zIndex; }
+    let flat = false; try { flat = !!x.getContext('2d'); } catch { }
+    return { el: x, back: fixed && r.width > W() * 0.9 && r.height > V() * 0.8, z, h: Math.round(r.height), flat };
   }
   // sites that paint a video or picture onto a canvas usually keep the original underneath
   function twin(canvas) {
@@ -357,6 +368,7 @@ globalThis.webbyCapture = (() => {
     if (how.panel) plainStyle('height', 'max-height', 'overflow', 'display', 'opacity', 'visibility', '--radix-accordion-content-height');
 
     if (t === 'canvas') {
+      if (layer?.el === el && scenes.length < 3) return `<img${attrs({ ...a, width: undefined, height: undefined, src: 'https://capture.invalid/layer', alt: '' })}>`;
       const pic = pics[shots.indexOf(el)]; if (!pic) return '';
       const r = el.getBoundingClientRect(); delete a.width; delete a.height;
       return `<img${attrs({ ...a, src: pic, alt: el.getAttribute('aria-label') || '', style: `${a.style || ''};object-fit:cover;${s.position === 'static' || !/%/.test(st.width) ? `width:${r.width >= W() * 0.98 ? '100%' : `${Math.round(r.width)}px`};height:${r.height >= V() * 0.98 && r.height <= V() * 1.02 ? '100vh' : `${Math.round(r.height)}px`}` : ''}` })}>`;
@@ -454,7 +466,7 @@ globalThis.webbyCapture = (() => {
     const b = cs(body), h = cs(document.documentElement), clear = (c) => /rgba\(0, 0, 0, 0\)|transparent/.test(c), words = text(body);
     const smooth = !!(globalThis.lenis || document.querySelector('html.lenis, [data-lenis], [data-scroll-container], #smooth-wrapper') || /\blenis\b/.test(document.documentElement.className));
     return JSON.stringify({
-      alive: scenes.length > 2 || [...document.querySelectorAll('canvas')].some((c) => c.width * c.height > 60000 && c.getBoundingClientRect().width > innerWidth * 0.4),
+      alive: scenes.length > 2 || (!!layer && !(layer.flat && layer.back)), layer: layer && scenes.length < 3 ? { back: layer.back, z: layer.z, h: layer.h } : null,
       url: location.href, title: document.title, data, sheets, smooth, cursor: found.cursor || null,
       back: clear(b.backgroundColor) ? (clear(h.backgroundColor) ? '' : h.backgroundColor) : b.backgroundColor, ink: b.color,
       blocked: words.length < 1500 && /just a moment|verify (that )?you are (a )?human|checking your browser|attention required|access denied|are you a robot|enable javascript and cookies|unusual traffic|pardon our interruption/i.test(`${document.title} ${words}`),

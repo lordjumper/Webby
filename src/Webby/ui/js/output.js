@@ -14,7 +14,7 @@ export const short = (s) => { let a = 5381; for (const c of s) a = (a * 33 + c.c
 export const CSP = "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; frame-src 'none'; form-action 'none'; object-src 'none'; base-uri 'none'";
 const SEAL = 'allow-scripts allow-pointer-lock';
 export function liveAttrs(l, edit) {
-  const some = (o) => Object.keys(o || {}).length > 0, name = JSON.stringify({ ...(some(l.text) ? { text: l.text } : {}), ...(some(l.pics) ? { pics: l.pics } : {}), ...(edit ? { edit: 1 } : {}) });
+  const some = (o) => Object.keys(o || {}).length > 0, name = JSON.stringify({ ...(some(l.text) ? { text: l.text } : {}), ...(some(l.pics) ? { pics: l.pics } : {}), ...(some(l.three) ? { three: l.three } : {}), ...(some(l.look) ? { look: l.look } : {}), ...(some(l.draw) ? { draw: l.draw } : {}), ...(some(l.tints) ? { tints: l.tints } : {}), ...(some(l.fonts) ? { fonts: l.fonts } : {}), ...(some(l.links) ? { links: l.links } : {}), ...((l.speed ?? 1) !== 1 ? { speed: l.speed } : {}), ...(l.js ? { js: l.js } : {}), ...(l.only ? { only: 1 } : {}), ...(l.rev ? { rev: l.rev } : {}), ...(edit ? { edit: 1 } : {}) });
   return { name, src: `live/${l.dir}/${l.file}?${short(name)}`, sandbox: SEAL, allow: 'autoplay; fullscreen', referrerpolicy: 'no-referrer' };
 }
 export const held = (src) => `https://app.webby.example/live.html?${encodeURIComponent(src)}`; // inside the app

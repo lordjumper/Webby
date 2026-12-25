@@ -93,7 +93,7 @@ public partial class MainWindow : Window
     private void ServeProjectFile(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
         var env = Web.CoreWebView2.Environment;
-        const string cors = "Access-Control-Allow-Origin: *\r\nCache-Control: no-cache\r\n";
+        const string cors = "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n";
         try
         {
             var file = _bridge.ProjectAsset(Uri.UnescapeDataString(new Uri(e.Request.Uri).AbsolutePath));

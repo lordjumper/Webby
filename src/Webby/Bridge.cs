@@ -184,10 +184,30 @@ public sealed class Bridge(MainWindow window) : IDisposable
             case "import.live": return await LiveFilesAsync();
             case "import.liveMore": return new { files = await LiveMoreAsync(a["urls"]!.AsArray().Select(x => x!.GetValue<string>())) };
             case "import.liveKeep": return await LiveKeepAsync(S("dir")!, a["files"]!.AsArray());
+            case "live.files":
+                var at = LiveDir(S("dir")!);
+                return Directory.EnumerateFiles(at, "*", System.IO.SearchOption.AllDirectories).Select(f => (Path: Path.GetRelativePath(at, f).Replace('\\', '/'), Size: new FileInfo(f).Length)).Where(f => LiveText(f.Path)).OrderBy(f => f.Path).Select(f => new { path = f.Path, size = f.Size, changed = File.Exists(LiveOriginal(S("dir")!, f.Path)) }).ToList();
+            case "live.read":
+                if (!LiveText(S("path")!)) throw new InvalidOperationException("That file can't be edited.");
+                var first = LiveOriginal(S("dir")!, S("path")!);
+                return new { text = await File.ReadAllTextAsync(a["original"]?.GetValue<bool>() == true && File.Exists(first) ? first : Inside(LiveDir(S("dir")!), Path.Combine(LiveDir(S("dir")!), S("path")!))) };
+            case "live.write":
+                if (!LiveText(S("path")!)) throw new InvalidOperationException("That file can't be edited.");
+                var into = Inside(LiveDir(S("dir")!), Path.Combine(LiveDir(S("dir")!), S("path")!));
+                var spare = LiveOriginal(S("dir")!, S("path")!);
+                if (!File.Exists(into)) throw new InvalidOperationException("That file is gone.");
+                if (!File.Exists(spare)) { Directory.CreateDirectory(Path.GetDirectoryName(spare)!); File.Copy(into, spare); }
+                await File.WriteAllTextAsync(into, S("text")!);
+                return true;
+            case "live.shape":
+                var shape = Path.Combine(LiveDir(S("dir")!), "own", $"shape-{Guid.NewGuid().ToString("N")[..8]}.bin");
+                Directory.CreateDirectory(Path.GetDirectoryName(shape)!);
+                await File.WriteAllBytesAsync(shape, Convert.FromBase64String(S("data")!));
+                return new { path = "own/" + Path.GetFileName(shape) };
             case "live.pic":
                 var pic = Inside(Path.Combine(Project, "assets"), Path.Combine(Project, S("from")!));
                 var own = Path.Combine(Inside(Path.Combine(Project, "live"), Path.Combine(Project, "live", S("dir")!)), "own");
-                if (KindOf(pic) != "images") throw new InvalidOperationException("Choose a picture.");
+                if (KindOf(pic) != (a["video"]?.GetValue<bool>() == true ? "video" : "images")) throw new InvalidOperationException("Choose a file of the same kind.");
                 Directory.CreateDirectory(own);
                 File.Copy(pic, Path.Combine(own, Path.GetFileName(pic)), true);
                 return new { path = "own/" + Path.GetFileName(pic) };
@@ -226,10 +246,13 @@ public sealed class Bridge(MainWindow window) : IDisposable
         return full;
     }
 
+    private static string FrameScript => Path.Combine(AppContext.BaseDirectory, "ui", "runtime", "live-frame.js");
+
     public string? ProjectAsset(string urlPath)
     {
         if (_project is null) return null;
         var rel = Regex.Replace(urlPath, "^/~[0-9]+/", "").TrimStart('/');
+        if (Regex.IsMatch(rel, @"^live/[\w.-]+/webby-live\.js$") && File.Exists(Path.Combine(_project, rel))) return FrameScript;
         try { var f = Inside(Path.Combine(_project, rel.StartsWith("live/") ? "live" : "assets"), Path.Combine(_project, rel)); return File.Exists(f) ? f : null; }
         catch (InvalidOperationException) { return null; }
     }
@@ -403,7 +426,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
         foreach (var l in a["live"] as JsonArray ?? [])
         {
             var from = Inside(Path.Combine(Project, "live"), Path.Combine(Project, "live", l!.GetValue<string>()));
-            if (Directory.Exists(from)) foreach (var f in Directory.EnumerateFiles(from, "*", System.IO.SearchOption.AllDirectories)) File.Copy(f, Dest(Web(Path.GetRelativePath(Project, f).Replace('\\', '/'))), true);
+            if (Directory.Exists(from)) foreach (var f in Directory.EnumerateFiles(from, "*", System.IO.SearchOption.AllDirectories)) File.Copy(Path.GetFileName(f) == "webby-live.js" ? FrameScript : f, Dest(Web(Path.GetRelativePath(Project, f).Replace('\\', '/'))), true);
         }
         foreach (var c in a["assets"]!.AsArray())
         {
@@ -636,6 +659,13 @@ public sealed class Bridge(MainWindow window) : IDisposable
         }
         return dir;
     }
+
+    private string LiveDir(string name) => Regex.IsMatch(name, @"^[\w-][\w.-]{0,90}$") && Directory.Exists(Path.Combine(Project, "live", name)) ? Path.Combine(Project, "live", name) : throw new InvalidOperationException("That copy is gone.");
+
+    // the untouched version stays outside the copy, so it is never published
+    private string LiveOriginal(string dir, string path) => Inside(Path.Combine(Project, "live-original"), Path.Combine(Project, "live-original", dir, path));
+
+    private static bool LiveText(string path) => LiveSafe(path) && Regex.IsMatch(path, @"\.(js|mjs|css|json|html|glsl|frag|vert)$", RegexOptions.IgnoreCase);
 
     private object LiveFile(string url, byte[] data, string type) => new { url, type, size = data.Length, text = Regex.IsMatch(type, "javascript|ecmascript|css|html|json") && data.Length < 20_000_000 ? Decode(data) : null };
 

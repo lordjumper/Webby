@@ -718,11 +718,17 @@
       if (EDITOR || typeof e.data.go !== 'string') return;
       let u; try { u = new URL(e.data.go); } catch { return; }
       if (!/^https?:$/.test(u.protocol) || !navigator.userActivation?.isActive) return;
+      const own = o.links && Object.hasOwn(o.links, u.href.slice(0, 600)) && o.links[u.href.slice(0, 600)];
+      if (own) { if (/^https?:/i.test(own)) open(own, '_blank', 'noopener,noreferrer'); else if (!/^[a-z][a-z\d+.-]*:/i.test(own)) location.href = own; return; }
       const page = Object.hasOwn(o.pages, key(u)) && o.pages[key(u)];
       if (page) location.href = page; else if (o.out.includes(u.host)) open(u.href, '_blank', 'noopener,noreferrer');
     };
+    let px = -1, py = -1, due = 0;
+    const send = () => { due = 0; const d = document.scrollingElement; el.contentWindow?.postMessage({ follow: [d.scrollTop / Math.max(1, d.scrollHeight - innerHeight), px, py] }, '*'); };
+    const follow = (e) => { if (e.type === 'pointermove') { const r = el.getBoundingClientRect(); px = (e.clientX - r.left) / (r.width || 1); py = (e.clientY - r.top) / (r.height || 1); } due ||= requestAnimationFrame(send); };
+    if (o.follow) { addEventListener('scroll', follow, { passive: true }); addEventListener('pointermove', follow, { passive: true }); }
     el.addEventListener('load', load); addEventListener('message', hear);
-    return () => { el.removeEventListener('load', load); removeEventListener('message', hear); };
+    return () => { removeEventListener('scroll', follow); removeEventListener('pointermove', follow); el.removeEventListener('load', load); removeEventListener('message', hear); };
   };
   features['look-toggle'] = (el) => {
     const o = opts(el, 'look-toggle'), other = o.base === 'dark' ? 'light' : 'dark', system = matchMedia(`(prefers-color-scheme: ${other})`);
