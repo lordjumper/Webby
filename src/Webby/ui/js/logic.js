@@ -21,7 +21,7 @@ const toWorld = (x, y) => { const r = area.getBoundingClientRect(); return [(x -
 export function initLogic(el) {
   host = el; lines = document.createElementNS(SVG, 'svg'); lines.setAttribute('class', 'lg-lines');
   world = h('div', { class: 'lg-world' }); world.append(lines);
-  area = h('div', { class: 'lg-area' }, world, h('div', { class: 'bd-bar' }, h('button', { class: 'btn lg-gbtn', title: 'Group the chosen steps (Ctrl G)', hidden: true, onclick: () => group() }, icon('group', 15), 'Group'), h('button', { class: 'btn', onclick: starters }, icon('puzzle', 15), 'Ready-made'), iconBtn('maximize', 'Show everything (Ctrl 0)', () => fitLogic())));
+  area = h('div', { class: 'lg-area' }, world, h('div', { class: 'bd-bar' }, h('button', { class: 'btn lg-gbtn', title: 'Group the chosen steps (Ctrl G)', hidden: true, onclick: () => group() }, icon('group', 15), 'Group'), h('button', { class: 'btn', title: 'Add a working game or shop cart to the bottom of this page', onclick: starters }, icon('puzzle', 15), 'Ready-made'), iconBtn('maximize', 'Show everything (Ctrl 0)', () => fitLogic())));
   side = h('div', { class: 'lg-side' }); host.append(side, area);
   area.addEventListener('pointerdown', (e) => {
     if (e.button > 1 || (e.target !== area && e.target !== world && e.target !== lines)) return;
@@ -133,7 +133,7 @@ function draw() {
   drawGroups(names);
   if (key) { const f = cards.get(key[0])?.el.querySelector(`[data-f="${key[1]}"]`); if (f && !f.contains(document.activeElement)) (f.matches('input,select,textarea,button') ? f : f.querySelector('input,select,textarea,button'))?.focus({ preventScroll: true }); }
   drawSide(); area.classList.toggle('none', !l.nodes.length);
-  area.querySelector('.lg-empty')?.remove(); if (!l.nodes.length) area.append(h('div', { class: 'lg-empty' }, h('strong', {}, 'Make this page do something'), h('p', {}, 'Drag in a step from the left, then pull a line from its dot to the next one. Or start with something ready-made.'), h('div', {}, STARTERS.map((s) => h('button', { class: 'btn', onclick: () => useStarter(s) }, icon(s.icon, 15), s.name)))));
+  area.querySelector('.lg-empty')?.remove(); if (!l.nodes.length) area.append(h('div', { class: 'lg-empty' }, h('strong', {}, 'Make this page do something'), h('p', {}, 'Drag in a step from the left, then pull a line from its dot to the next one. Or add something ready-made. It comes with its own section, so you can try it straight away.'), h('div', {}, STARTERS.map((s) => h('button', { class: 'btn', onclick: () => useStarter(s) }, icon(s.icon, 15), s.name)))));
   place();
 }
 function card(n, d, l, problem, names) {
@@ -380,7 +380,7 @@ function useStarter(s) {
     const ids = {}, r = st.root(); M.adopt(pr, made.section, { ids }); const foot = r.children.at(-1)?.tag === 'footer' ? r.children.length - 1 : r.children.length; r.children.splice(foot, 0, made.section);
     merge(l, { vars: made.vars, nodes: made.nodes, wires: made.wires, groups: made.groups }, ids, true);
   });
-  requestAnimationFrame(() => requestAnimationFrame(() => fitLogic())); toast('Added to the end of the page. Press Ctrl P to try it.');
+  requestAnimationFrame(() => requestAnimationFrame(() => fitLogic())); toast('Added to the bottom of your page, with its steps here.', ['Try it', () => st.emit('try', made.section)]);
 }
 // put another graph in, without clashing names
 function merge(l, from, ids = {}, below, dx = 0, dy = 0) {

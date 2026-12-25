@@ -11,9 +11,9 @@ const LIBS = { anime: 'anime.min.js', lenis: 'lenis.min.js', lottie: 'lottie.min
 const fileOf = (p) => fileName(state.project, p);
 const nameOf = (p) => { const n = fileOf(p).replace('.html', ''); return n === 'index' && !state.project.pages.some((q) => q !== p && q.slug === 'home') ? 'home' : n; };
 
-export function buildSite({ preview = false } = {}) {
+export function buildSite({ preview = false, show = null } = {}) {
   const pr = state.project, d = dataOf(pr), blog = blogOf(d), widgets = !preview && hasWidgets(d), assets = new Set(), lives = new Set(), allFeatures = new Set(), usedLibs = new Set(), files = [];
-  const linked = linkedIds(pr), index = new Map();
+  const linked = linkedIds(pr).add(show), index = new Map();
   pr.pages.forEach((p) => M.walk(p.root, (n) => { index.set(n.id, [n, p]); }));
   const add = (path, text) => files.push({ path, text });
   const fonts = googleFontsUrl(pr);

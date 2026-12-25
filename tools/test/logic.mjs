@@ -14,7 +14,7 @@ const site = (name) => a.ev(`const X=await import('./js/exporter.js');const o=aw
 const dot = (t, dir, port) => a.ev(`const n=st.page().logic.nodes.filter(x=>x.t===${J(t)}).at(-1),r=document.querySelector('.lg-card[data-id="'+n.id+'"] .lg-pt.p${dir}[data-port="${port}"]').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]`);
 const logic = () => a.ev('st.page().logic');
 try {
-  await a.ev(`const p=M.newProject('games');M.newPage(p,'Home',[M.N('section','Top','padding:80px;min-height:500px',{children:[M.N('heading','Title','font-size:40px',{html:'0'}),M.N('button','Go','padding:20px 40px',{tag:'button',html:'Press'})]})]);for(const n of ['Word','Quiz','Number','Tap','Shop','Own','Kit'])M.newPage(p,n,[]);const r=await host.call('project.create',{name:p.name,dir:${J(join(T, 'projects'))},json:JSON.stringify(p)});document.querySelector('#start').hidden=true;document.querySelector('#app').classList.remove('away');st.load(r);cv.layout();return 1`); await sleep(300);
+  await a.ev(`const p=M.newProject('games');M.newPage(p,'Home',[M.N('section','Top','padding:80px;min-height:500px',{children:[M.N('heading','Title','font-size:40px',{html:'0'}),M.N('button','Go','padding:20px 40px',{tag:'button',html:'Press'})]})]);for(const n of ['Word','Quiz','Number','Tap','Shop','Own','Kit'])M.newPage(p,n,[]);M.newPage(p,'Long',[M.N('section','Tall','min-height:1600px')]);const r=await host.call('project.create',{name:p.name,dir:${J(join(T, 'projects'))},json:JSON.stringify(p)});document.querySelector('#start').hidden=true;document.querySelector('#app').classList.remove('away');st.load(r);cv.layout();return 1`); await sleep(300);
   await a.key('l', 'KeyL', 76, 2); await sleep(300); ok('Ctrl L opens the logic editor', await a.ev(`!document.querySelector('#logic').hidden&&!!document.querySelector('.lg-empty')`)); await a.shot('empty.png');
 
   // make a counter by hand
@@ -43,6 +43,12 @@ try {
   await a.ev(`const b=[...document.querySelectorAll('.lg-side .blk button')].find(x=>x.textContent.startsWith('jobs'));b.click();return 1`); await click('Save', '.dialog footer button'); ok('saving it again changes nothing', J((await logic()).vars.at(-1)) === J(tv), (await logic()).vars.at(-1));
   await a.drag(...await tile('Add a row'), area[0] + 120, area[1] + 420); await sleep(250); const nr = (await logic()).nodes.at(-1); ok('a new row has a box for each column', nr.t === 'addrow' && nr.p.var === tv.id && await a.ev(`const c=document.querySelector('.lg-card[data-id="${nr.id}"]');return !!c.querySelector('[data-f=c_title]')&&!!c.querySelector('[data-f=c_done]')`), nr);
   await a.key('Delete', 'Delete', 46); await sleep(150); await a.ev(`st.commit(()=>{const l=st.page().logic;l.vars=l.vars.filter(v=>v.name!=='jobs')});return 1`); await sleep(150);
+
+  // adding a ready-made one from the menu, then trying it, lands on it
+  const back = await a.ev(`const i=st.page().id;st.goPage(state.project.pages.find(p=>p.name==='Long').id);return i`); await sleep(300); if (!await a.ev(`return !document.querySelector('#logic').hidden`)) await a.key('l', 'KeyL', 76, 2); await sleep(300);
+  await click('Quiz'); await sleep(400); await a.shot('added.png'); await click('Try it', '.toast button'); await sleep(2500); await a.shot('try.png');
+  const near = await a.ev(`const f=document.querySelector('#preview iframe');return [!!f,new URL(f.src).hash,st.root().children.at(-1).cls]`); ok('Try it opens the preview on what was added', near[0] && near[1] === '#' + near[2], near);
+  await click('Back to editing'); await a.ev(`st.goPage(${J(back)});return 1`); await sleep(300); if (!await a.ev(`return !document.querySelector('#logic').hidden`)) await a.key('l', 'KeyL', 76, 2); await sleep(200);
 
   // ready-made games
   for (const [page, name] of [['Word', 'Word game'], ['Quiz', 'Quiz'], ['Number', 'Guess the number'], ['Tap', 'Tap game'], ['Shop', 'Shop cart']]) {

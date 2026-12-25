@@ -60,7 +60,7 @@ async function boot() {
   setTheme(info.dark); panels = { ...info.prefs?.panels };
   $('#app').hidden = false;
   await initCanvas($('#stage'));
-  initLeft($('#left'), $('#rail')); initInspector($('#right')); initTimeline($('#timeline')); initCode($('#code')); initBoard($('#board')); initLogic($('#logic')); st.on('logic', (on) => logic(on));
+  initLeft($('#left'), $('#rail')); initInspector($('#right')); initTimeline($('#timeline')); initCode($('#code')); initBoard($('#board')); initLogic($('#logic')); st.on('logic', (on) => logic(on)); st.on('try', preview);
   st.on('allpages', () => board(true)); st.on('board', () => { layout(); top(); });
   ['save', 'view', 'zoom', 'doc', 'page', 'panels', 'timeline'].forEach((e) => st.on(e, topSoon));
   st.on('import', () => importDialog({ enter: null }).catch(fail)); st.on('panels', layout); st.on('settings', () => { st.select([]); tabTo('settings'); });
@@ -134,11 +134,13 @@ function top() {
 function logic(on = !logicOpen()) { if (isEditing()) endEdit(); if (previewing) exitPreview(); if (boardOpen()) showBoard(false); showLogic(on); if (!on) layout(); top(); }
 function board(on = !boardOpen()) { if (on) { dropPick(); showLogic(false); } if (isEditing()) endEdit(); if (previewing) exitPreview(); showBoard(on); if (!on) layout(); top(); }
 
-async function preview() {
+// at: a section to open the preview on, instead of the top
+async function preview(at) {
+  at = at?.cls ? at : null;
   dropPick(); if (boardOpen()) board(false);
   if (isEditing()) endEdit();
-  try { previewing = await call('preview.write', buildSite({ preview: true })); } catch (e) { return fail(e); }
-  const f = h('iframe', { title: 'Preview', src: `${previewing.url}${state.lang && !onlyOnce(state.project, st.page()) ? `${state.lang}/` : ''}${pageFile(st.page())}`, allow: 'autoplay; fullscreen' });
+  try { previewing = await call('preview.write', buildSite({ preview: true, show: at?.id })); } catch (e) { return fail(e); }
+  const f = h('iframe', { title: 'Preview', src: `${previewing.url}${state.lang && !onlyOnce(state.project, st.page()) ? `${state.lang}/` : ''}${pageFile(st.page())}${at ? `#${at.attrs.id || at.cls}` : ''}`, allow: 'autoplay; fullscreen' });
   $('#preview').replaceChildren(f); $('#preview').hidden = false; $('#app').classList.add('previewing');
   sizePreview(); top(); f.focus();
 }
