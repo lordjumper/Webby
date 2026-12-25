@@ -228,7 +228,14 @@ public sealed class SafeBrowser : IDisposable
         await RunAsync("webbyCapture.settle()", 40);
         var shots = await RunAsync("webbyCapture.prepare()", 60) as JsonArray ?? [];
         var names = new JsonObject();
-        foreach (var n in shots.Select(x => x!.GetValue<int>()).Take(16))
+        var scenes = (await RunAsync("webbyCapture.plan()", 70))?.GetValue<int>() ?? 0;
+        for (var n = 0; n < scenes; n++)
+        {
+            if (await RunAsync($"webbyCapture.scene({n})", 20) is null) break;
+            var pic = (await AskAsync("Page.captureScreenshot", new { format = "webp", quality = 88 }))?["data"]?.GetValue<string>();
+            if (pic is not null) names[$"s{n}"] = Keep(Convert.FromBase64String(pic), "image/webp");
+        }
+        foreach (var n in shots.Select(x => x!.GetValue<int>()).Take(scenes > 2 ? 0 : 16))
         {
             if (await RunAsync($"webbyCapture.frame({n})", 10) is not JsonObject r) continue;
             double At(string k) => r[k]!.GetValue<double>();

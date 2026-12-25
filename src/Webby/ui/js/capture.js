@@ -28,12 +28,13 @@ globalThis.webbyCapture = (() => {
     const t0 = performance.now(); let last = t0;
     const mo = new MutationObserver(() => { last = performance.now(); }); mo.observe(document, { subtree: true, childList: true });
     let count = 0;
-    while (performance.now() - t0 < 14000) {
+    const busy = () => { const t = text(document.body); return cover() || (t.length < 400 && /\b\d{1,3}\s?%|\bloading\b/i.test(t)); };
+    while (performance.now() - t0 < (busy() ? 32000 : 14000)) {
       await sleep(200);
       const n = performance.getEntriesByType('resource').length; if (n !== count) { count = n; last = performance.now(); }
       const age = performance.now() - t0;
-      if (age > 2500 && document.readyState === 'complete' && performance.now() - last > 900 && !cover()) break;
-      if (age > 7000 && document.readyState !== 'loading' && !cover()) break;
+      if (age > 2500 && document.readyState === 'complete' && performance.now() - last > 900 && !busy()) break;
+      if (age > 7000 && document.readyState !== 'loading' && !busy()) break;
     }
     mo.disconnect();
     try { await Promise.race([document.fonts.ready, sleep(2000)]); } catch { }
@@ -96,7 +97,7 @@ globalThis.webbyCapture = (() => {
     spy.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['style'] });
     const s = scroller(); let y = 0;
     const step = Math.max(V() * 0.18, Math.min(s.scrollHeight, V() * 60) / 130);
-    for (let i = 0; i < 135 && y < s.scrollHeight - V(); i++) { y += step; s.scrollTo({ top: y, behavior: 'instant' }); await sleep(65); hiddenBefore.forEach((el) => { if (+cs(el).opacity > 0.6) shown.add(el); }); sample(styled); }
+    for (let i = 0; i < 135 && y < s.scrollHeight - V(); i++) { y += step; s.scrollTo({ top: y, behavior: 'instant' }); await sleep(65); hiddenBefore.forEach((el) => { if (+cs(el).opacity > 0.6) shown.add(el); }); sample(styled); if (i % 5 === 0) look(); }
     spy.disconnect(); readMoves();
     // back up in steps: menus that change colour on the way down need to change back
     for (let i = 14; i >= 0; i--) { s.scrollTo({ top: (y * i * i) / 196, behavior: 'instant' }); await sleep(60); }
@@ -129,6 +130,130 @@ globalThis.webbyCapture = (() => {
         b.click(); await sleep(120);
       } catch { }
     }
+  }
+
+  // on some sites the page stays put and scrolling only swaps what it shows, so one look from the top misses most of it
+  const seenText = new Map(); let looks = 0, scenes = [], byWheel = false, turned = 0;
+  const pinned = (el) => { for (let x = el; x && x !== document.body; x = x.parentElement) { const p = cs(x).position; if (p === 'fixed' || (p === 'sticky' && x.parentElement?.offsetHeight > V() * 1.8)) return true; } return false; };
+  const glimpse = () => {
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), out = new Map();
+    for (let n; (n = w.nextNode());) { const t = n.data.trim(), p = n.parentElement; if (t.length < 3 || !p || SKIP.has(p.localName) || out.has(t)) continue; const r = p.getBoundingClientRect(); if (r.width > 1 && r.bottom > 0 && r.top < V() && r.right > 0 && r.left < W() && p.checkVisibility({ opacityProperty: true, visibilityProperty: true })) out.set(t, p); }
+    return out;
+  };
+  const look = () => { looks++; for (const [t, p] of glimpse()) { const s = seenText.get(t) || { n: 0, pin: pinned(p) }; s.n++; seenText.set(t, s); } };
+  const wheel = async (by) => { const step = Math.abs(by) > 1200 ? 240 : 120; for (let left = Math.abs(by); left > 0; left -= step) { (document.elementFromPoint(W() / 2, V() / 2) || document.body).dispatchEvent(new WheelEvent('wheel', { deltaY: Math.sign(by) * Math.min(step, left), bubbles: true, cancelable: true, composed: true, clientX: W() / 2, clientY: V() / 2 })); await sleep(35); } turned += by; };
+  const goTo = async (y) => { if (byWheel) return wheel(y - turned); const s = scroller(), from = s.scrollTop; for (let k = 1; k <= 6; k++) { s.scrollTo({ top: from + ((y - from) * k) / 6, behavior: 'instant' }); await sleep(60); } };
+  async function staged() {
+    const s = scroller();
+    if (s.scrollHeight > V() * 1.3) {
+      if (s.scrollHeight < V() * 2) return false;
+      const some = [...seenText].filter(([, v]) => v.n < looks * 0.7), size = (l) => l.reduce((n, [t]) => n + t.length, 0), fixed = some.filter(([, v]) => v.pin);
+      return fixed.length > 2 && size(fixed) > 80 && size(fixed) > size(some) * 0.6;
+    }
+    if (!all('canvas').some(fills) && ![document.body, document.documentElement].some((x) => /hidden|clip/.test(cs(x).overflowY))) return false;
+    const before = glimpse(); byWheel = true;
+    for (let i = 0; i < 8; i++) { await wheel(480); await sleep(550); const now = [...glimpse().keys()].filter((t) => !before.has(t)); if (now.length > 1 && now.join('').length > 24) return true; }
+    await wheel(-turned); byWheel = false; await sleep(600); return false;
+  }
+  const tint = (c) => { const m = /rgba?\(([^)]+)\)/.exec(c); return m ? (m[1].split(/[,/]/).length > 3 ? +m[1].split(/[,/]/)[3] : 1) : /transparent/.test(c) ? 0 : 1; };
+  // rolling text keeps two to four copies of every letter
+  const unroll = (el, t) => {
+    for (const raw of [el.textContent.replace(/[\n\t]/g, ''), t.replace(/\s/g, '')]) for (const k of [4, 3, 2]) { if (raw.length < k * 3 || raw.length % k) continue; let out = ''; for (let i = 0; i < raw.length; i += k) { const g = raw.slice(i, i + k); if ([...g].some((c) => c !== g[0])) { out = ''; break; } out += g[0]; } if (out.trim().length > 2) return out.replace(/\s+/g, ' ').trim(); }
+    return t;
+  };
+  function bits() {
+    const out = [], seen = new Set();
+    const go = (el, faded, linked) => {
+      if (!(el instanceof Element) || SKIP.has(el.localName) || gone.has(el) || el.localName === 'canvas') return;
+      const s = cs(el), on = faded * +s.opacity; if (s.display === 'none' || on < 0.35) return;
+      const r = el.getBoundingClientRect(), mid = [r.left + r.width / 2, r.top + r.height / 2], inside = r.width > 1 && r.height > 1 && mid[0] > 0 && mid[0] < W() && mid[1] > 0 && mid[1] < V(), seenNow = inside && s.visibility !== 'hidden', t = el.localName;
+      const scale = el.offsetHeight ? r.height / el.offsetHeight : 1, link = t === 'a' && el.href ? el.href : t === 'button' || el.getAttribute('role') === 'button' ? '#' : linked;
+      const add = (kind, x = {}) => { const key = `${kind}|${x.text || x.src || ''}|${Math.round(r.left / 12)}|${Math.round(r.top / 12)}`; if (!seen.has(key)) { seen.add(key); out.push({ kind, el, key, link, on, scale, r: { x: r.left, y: r.top, w: r.width, h: r.height }, tag: t, css: { ...['color', 'fontFamily', 'fontWeight', 'fontStyle', 'textAlign', 'textTransform', 'textShadow', 'backgroundColor', 'borderRadius'].reduce((o, k) => ({ ...o, [k]: s[k] }), {}), size: parseFloat(s.fontSize) * scale, line: parseFloat(s.lineHeight) / parseFloat(s.fontSize) || 1.3, gap: (parseFloat(s.letterSpacing) || 0) * scale, border: parseFloat(s.borderTopWidth) && tint(s.borderTopColor) > 0.05 ? `${s.borderTopWidth} ${s.borderTopStyle} ${s.borderTopColor}` : '' }, ...x }); } };
+      if (t === 'svg') { if (seenNow && r.width > 6) add('svg', { html: drawing(el) }); return; }
+      if (t === 'img') { const src = source(el); if (seenNow && src) add('img', { src, alt: el.alt }); return; }
+      if (t === 'input' || t === 'textarea') { if (seenNow && !/hidden|submit|checkbox|radio/.test(el.type)) add('input', { hint: el.placeholder, type: el.type }); return; }
+      if (seenNow && (tint(s.backgroundColor) > 0.05 || (parseFloat(s.borderTopWidth) && tint(s.borderTopColor) > 0.05)) && r.width < W() * 0.9 && el.textContent.trim()) add('box');
+      const lone = (el.childElementCount > 1 && el.textContent.length < 240 && !el.querySelector('img, input, video, canvas')) ? unroll(el, el.textContent) : '', rolled = lone && lone !== el.textContent ? lone : null;
+      const flat = rolled ?? splitText(el), plain = flat ?? ([...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && [...el.querySelectorAll('*')].every((x) => x.localName === 'br' || (cs(x).display === 'inline' && x.localName !== 'a')) ? (el.innerText || '').trim() : null);
+      if (plain !== null) { if (seenNow && plain) add('text', { text: plain }); return; }
+      for (const n of el.childNodes) if (n.nodeType === 1) go(n, on, link); else if (n.nodeType === 3 && n.data.trim() && seenNow) { const g = document.createRange(); g.selectNodeContents(n); const q = g.getBoundingClientRect(); if (q.width > 1) out.push({ ...(add('text', { text: n.data.trim() }), out.at(-1)), r: { x: q.left, y: q.top, w: q.width, h: q.height } }), out.splice(-2, 1); }
+      if (el.shadowRoot) [...el.shadowRoot.children].forEach((x) => go(x, on, link));
+    };
+    [...document.body.children].forEach((x) => go(x, 1, ''));
+    return out;
+  }
+  // text lying under someone else's card
+  const hiddenText = (list) => list.filter((b, i) => b.kind === 'text' && list.slice(i + 1).some((c) => c.kind === 'box' && !c.el.contains(b.el) && b.r.x + b.r.w / 2 > c.r.x && b.r.x + b.r.w / 2 < c.r.x + c.r.w && b.r.y + b.r.h / 2 > c.r.y && b.r.y + b.r.h / 2 < c.r.y + c.r.h)).length;
+  // words placed one by one on the same line become one piece of text
+  const joined = (list) => list.reduce((out, b) => {
+    const p = out.at(-1), size = b.css.size;
+    if (p && p.kind === 'text' && b.kind === 'text' && p.link === b.link && p.css.color === b.css.color && Math.abs(p.css.size - size) < 1 && Math.abs(p.r.y - b.r.y) < size * 0.25 && b.r.x - p.r.x - p.r.w > -size * 0.2 && b.r.x - p.r.x - p.r.w < size * 0.6 && !/\n/.test(p.text + b.text)) { p.text = `${p.text} ${b.text}`; p.r.w = b.r.x + b.r.w - p.r.x; p.key += b.key; } else out.push(b);
+    return out;
+  }, []);
+  // cards caught on top of each other are laid out in rows, all at one size
+  function spread(q) {
+    const list = q.bits, cards = list.filter((b) => b.kind === 'box' && !list.some((o) => o !== b && o.kind === 'box' && o.el.contains(b.el)) && list.some((t) => t.kind === 'text' && b.el.contains(t.el)) && b.r.w > 60 && b.r.h > 60);
+    if (cards.length < 3 || hiddenText(list) < 2) return;
+    const big = cards.reduce((a, b) => (b.scale > a.scale ? b : a)).scale, cell = (b) => ({ w: (b.r.w * big) / b.scale, h: (b.r.h * big) / b.scale });
+    const w = Math.max(...cards.map((b) => cell(b).w)), h = Math.max(...cards.map((b) => cell(b).h)), gap = 28, across = Math.max(1, Math.min(cards.length === 4 ? 2 : 3, Math.floor((W() * 0.9 + gap) / (w + gap)))), rows = Math.ceil(cards.length / across);
+    const high = rows * (h + gap) - gap + 200; q.tall = Math.max(1, high / V());
+    cards.forEach((card, i) => {
+      const { x, y } = card.r, k = big / card.scale, row = Math.floor(i / across), here = Math.min(across, cards.length - row * across), X = (W() - here * (w + gap) + gap) / 2 + (i % across) * (w + gap), Y = 100 + row * (h + gap);
+      list.filter((b) => card.el.contains(b.el)).forEach((b) => { b.r = { x: X + (b.r.x - x) * k, y: Y + (b.r.y - y) * k, w: b.r.w * k, h: b.r.h * k }; b.css.size *= k; b.css.gap *= k; b.on = 1; });
+    });
+  }
+  async function plan() {
+    if (!(await staged())) return 0;
+    if (byWheel) { await wheel(-turned * 1.2); turned = 0; await sleep(1200); }
+    const s = scroller(), end = byWheel ? 32 * 420 : s.scrollHeight - V(), n = byWheel ? 32 : Math.min(32, Math.max(12, Math.round(end / V()) * 3)), stops = [];
+    for (let i = 0; i <= n; i++) { const y = (end * i) / n; if (byWheel) await wheel(y - turned); else s.scrollTo({ top: y, behavior: 'instant' }); await sleep(420); const now = bits(); stops.push({ y, under: hiddenText(now), words: new Set(now.filter((b) => b.kind === 'text').map((b) => b.text)) }); }
+    const alike = (a, b) => { const both = [...a].filter((x) => b.has(x)).length, any = new Set([...a, ...b]).size; return any ? both / any : 1; };
+    if (byWheel) { await wheel(-turned * 1.2); turned = 0; await sleep(1200); }
+    const groups = []; for (const p of stops) { const g = groups.at(-1); if (g && alike(g.at(-1).words, p.words) >= 0.5) g.push(p); else groups.push([p]); }
+    const best = groups.map((g) => { const most = Math.max(...g.map((p) => p.words.size)), top = g.filter((p) => p.words.size === most), least = Math.min(...top.map((p) => p.under)), full = top.filter((p) => p.under === least); return full[Math.floor(full.length / 2)]; });
+    best[0] = stops[0];
+    const within = (p, q) => !!q && [...p.words].every((w) => q.words.has(w));
+    scenes = best.filter((p, i) => i === 0 || (p.words.size && !within(p, best[i - 1]) && !within(p, best[i + 1]))).slice(0, 14).map((p, n) => ({ y: p.y, n }));
+    return scenes.length;
+  }
+  async function scene(i) {
+    const it = scenes[i]; quiet.remove(); await goTo(it.y);
+    await sleep(1700); it.bits = bits(); spread(it); it.bits = joined(it.bits).map(({ el, ...b }) => b);
+    all('canvas').forEach((c) => c.setAttribute('data-imp-only', ''));
+    quiet.textContent = '*, *::before, *::after { visibility: hidden !important; } [data-imp-only] { visibility: visible !important; }';
+    document.head.append(quiet); await sleep(200);
+    setTimeout(() => { quiet.remove(); all('[data-imp-only]').forEach((c) => c.removeAttribute('data-imp-only')); }, 1500);
+    return { x: 0, y: 0, w: W(), h: V() };
+  }
+  function writeScenes() {
+    const css = [], n2 = (v) => Math.round(v * 100) / 100, same = (b) => `${b.kind}|${b.text || b.src || b.html?.length || ''}|${Math.round(b.r.y / 40)}`;
+    // a menu that stays put belongs in the first scene that shows it
+    const count = new Map(); scenes.forEach((q) => new Set(q.bits.map(same)).forEach((k) => count.set(k, (count.get(k) || 0) + 1)));
+    const met = new Set(), stays = (b) => count.get(same(b)) > Math.max(2, scenes.length * 0.5);
+    scenes.forEach((q) => { const kept = q.bits.filter((b) => !(stays(b) && met.has(same(b)))); q.bits.forEach((b) => met.add(same(b))); q.bits = kept; });
+    const first = scenes[0]; scenes = scenes.filter((q) => q === first || q.bits.some((b) => b.kind === 'text' && !stays(b)));
+    const html = scenes.map((q, i) => {
+      const inner = q.bits.map((b, j) => {
+        const c = `imp-s${i}-${j}`, { r } = b, k = b.css, room = b.kind === 'text' ? 6 : 0, side = k.textAlign === 'center' ? room / 2 : /right|end/.test(k.textAlign) ? room : 0;
+        const st = { position: 'absolute', left: `${n2(((r.x - side) / W()) * 100)}%`, top: `${n2((r.y / V() / (q.tall || 1)) * 100)}%`, width: `${n2(r.w + room)}px`, margin: '0', opacity: b.on < 0.95 ? n2(b.on) : '' };
+        if (b.kind !== 'text') st.height = `${n2(r.h)}px`;
+        if (b.kind === 'text' || b.kind === 'input') Object.assign(st, { color: k.color, 'font-family': k.fontFamily, 'font-size': `${n2(k.size)}px`, 'font-weight': k.fontWeight, 'font-style': k.fontStyle, 'line-height': n2(k.line), 'letter-spacing': k.gap ? `${n2(k.gap)}px` : '', 'text-align': k.textAlign, 'text-transform': k.textTransform, 'text-shadow': k.textShadow === 'none' ? '' : k.textShadow, 'text-decoration': 'none', 'white-space': b.kind === 'text' && r.h < k.size * k.line * 1.5 ? 'nowrap' : '' });
+        if (b.kind === 'box' || b.kind === 'input') Object.assign(st, { 'background-color': k.backgroundColor, border: k.border, 'border-radius': k.borderRadius });
+        css.push(`.${c}{${Object.entries(st).filter(([, v]) => v !== '').map(([p, v]) => `${p}:${v}`).join(';')}}`);
+        css.push(`@media (max-width:767px){.${c}{${b.kind === 'box' ? 'display:none' : `position:relative;left:0;top:0;${b.kind === 'text' ? `width:auto;white-space:normal;font-size:${n2(Math.min(40, Math.max(15, k.size)))}px` : b.kind === 'input' ? 'width:100%' : 'max-width:100%'}`}}}`);
+        if (b.kind === 'svg') return `<div class="${c}">${b.html}</div>`;
+        if (b.kind === 'img') return `<img class="${c}" src="${E(b.src)}" alt="${E(b.alt || '')}">`;
+        if (b.kind === 'input') return `<input class="${c}" type="${E(b.type)}" placeholder="${E(b.hint || '')}">`;
+        if (b.kind === 'box') return `<div class="${c}"></div>`;
+        const to = i > 0 ? -1 : b.link === '#' || (b.link && b.link.replace(/#.*/, '') === location.href.replace(/#.*/, '')) ? scenes.findIndex((o, z) => z > i && o.bits.some((x) => x.kind === 'text' && x.text.toLowerCase() === b.text.toLowerCase())) : -1, href = to > 0 ? `#imp-scene-${to}` : web(b.link) || /^(mailto|tel):/.test(b.link) ? b.link : '';
+        const tag = href ? 'a' : /^h[1-6]$/.test(b.tag) ? b.tag : 'p';
+        return `<${tag} class="${c}"${href ? ` href="${E(href)}"` : ''}${i ? ' data-imp-reveal="fade"' : ''}>${E(b.text).replace(/\n+/g, '<br>')}</${tag}>`;
+      }).join('');
+      css.push(`.imp-scene-${i}{position:relative;min-height:${q.tall ? `${Math.round(q.tall * V())}px` : '100vh'};overflow:hidden;${pics[`s${q.n}`] ? `background:url("${pics[`s${q.n}`]}") center/cover no-repeat` : ''}}@media (max-width:767px){.imp-scene-${i}{display:flex;flex-direction:column;justify-content:center;gap:16px;padding:72px 24px}}`);
+      const title = (q.bits.find((b) => /^h[1-6]$/.test(b.tag) && b.text) || q.bits.find((b) => b.text?.length > 3 && !stays(b)))?.text.replace(/\s+/g, ' ');
+      return `<section aria-label="${E((i ? title : '') || (i ? `Scene ${i + 1}` : 'Opening')).slice(0, 40)}" class="imp-scene-${i}" id="imp-scene-${i}">${inner}</section>`;
+    }).join('');
+    return { html, css: css.join('\n') };
   }
 
   const quiet = document.createElement('style');
@@ -322,9 +447,10 @@ globalThis.webbyCapture = (() => {
     await Promise.all([...files].slice(0, 12).map(async (f) => { try { const r = await Promise.race([fetch(f), sleep(4000)]); if (r?.ok) sprites.set(f, new DOMParser().parseFromString(await r.text(), 'image/svg+xml')); } catch { } }));
     // tabs and toggles are written before or after what they control, so find the pairs first
     all('[role=tab], [aria-expanded], [data-bs-toggle=collapse], [data-toggle=collapse], .w-nav-button, .w-dropdown-toggle, .navbar-toggler').forEach((b) => { const t = target(b); if (t) mark(t); });
-    const body = document.body, inner = [...body.childNodes].map((x) => write(x)).join('');
+    const body = document.body, staging = scenes.length > 2 && scenes.every((q) => q.bits) ? writeScenes() : null, inner = staging ? staging.html : [...body.childNodes].map((x) => write(x)).join('');
     const top = (el) => { const a = {}; for (const x of el.attributes) if (!DROP.test(x.name)) a[x.name] = x.value; if (a.style) { const c = document.createElement('i'); c.setAttribute('style', a.style); ['overflow', 'overflow-x', 'overflow-y', 'height', 'position', 'top', 'width', 'opacity', 'visibility', 'touch-action', 'padding-right'].forEach((k) => c.style.removeProperty(k)); a.style = c.getAttribute('style') || ''; } return attrs(a); };
     const sheets = sheetsOf(document); for (const [root, id] of roots) sheets.push(...sheetsOf(root).map((s) => ({ ...s, scope: id })));
+    if (staging) sheets.push({ css: staging.css, base: document.baseURI, media: '' });
     const b = cs(body), h = cs(document.documentElement), clear = (c) => /rgba\(0, 0, 0, 0\)|transparent/.test(c), words = text(body);
     const smooth = !!(globalThis.lenis || document.querySelector('html.lenis, [data-lenis], [data-scroll-container], #smooth-wrapper') || /\blenis\b/.test(document.documentElement.className));
     return JSON.stringify({
@@ -334,5 +460,5 @@ globalThis.webbyCapture = (() => {
       html: `<!DOCTYPE html><html${top(document.documentElement)}><head><title>${E(document.title)}</title>${[...document.querySelectorAll('meta[name=description i], base[href]')].map((x) => x.outerHTML).join('')}</head><body${top(body)}>${inner}</body></html>`,
     });
   }
-  return { settle, prepare, frame, snapshot };
+  return { settle, prepare, frame, plan, scene, snapshot };
 })();

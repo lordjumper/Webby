@@ -1,4 +1,4 @@
-// node tools/test/import.mjs <page|safety> [temp folder]
+// node tools/test/import.mjs <page|stage|swaps|safety> [temp folder]
 import { launch, clean, sleep, openBrowser } from './driver.mjs';
 import { mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -50,6 +50,14 @@ const para=document.querySelector('.para');addEventListener('scroll',()=>{const 
 let d=0;const row=document.querySelector('.row');setInterval(()=>{d-=1.6;row.style.transform='translateX('+d%600+'px)'},16);`;
 const PAGE = `<!DOCTYPE html><html><head><title>Script Site</title><link rel="stylesheet" href="/site.css"></head><body><div class="preloader">Loading</div><div id="app"></div><script src="/site.js"></script></body></html>`;
 
+const STAGE = `<!DOCTYPE html><title>Stage</title><style>body{margin:0;background:#111;color:#eee;font-family:sans-serif}#root{height:6000px}.st{position:fixed;inset:0}canvas{position:absolute;inset:0;width:100%;height:100%}.x{position:absolute;left:40%;top:40%}</style><div id="root"><div class="st"><canvas width="640" height="400"></canvas><div id="in"></div></div></div><script>
+const g=document.querySelector('canvas').getContext('2d'),S=['<button class="x" style="top:20%">WORK</button><h1 class="x">Opening words here</h1><b>'+[...'Rolling'].map(c=>'<i>'+c+'</i><i>'+c+'</i>').join('')+'</b>','<div class="x"><h2 style="color:rgb(1,200,3);font-size:44px">Our story</h2><p>We started in a small shed by the sea.</p></div>','<div class="x"><small>Work</small><h2>Things we made</h2><p>Boats, oars and a very long pier.</p><img src="/lazy.png" width="80" height="60"></div>','<div class="x"><h2>Write to us</h2><input type="email" placeholder="you@site.com"><p>We answer every single letter.</p></div>'];
+let at=-1;const draw=()=>{const i=Math.min(3,Math.floor(scrollY/(6000-innerHeight)*4));if(i!==at){at=i;document.querySelector('#in').innerHTML=S[i];g.fillStyle=['#300','#030','#003','#330'][i];g.fillRect(0,0,640,400)}};addEventListener('scroll',draw);draw();</script>`;
+
+// the same page two other ways: every scene stays in the page and only fades, and nothing scrolls, it just listens to the wheel
+const FADE = STAGE.replace(/<canvas.*?<\/canvas>/, '').replace("document.querySelector('canvas').getContext('2d')", '{fillRect(){}}').replace('let at=-1;', "document.querySelector('#in').innerHTML=S.map(x=>'<div style=\"position:absolute;inset:0;opacity:0\">'+x+'</div>').join('');let at=-1;").replace("document.querySelector('#in').innerHTML=S[i]", "[...document.querySelector('#in').children].forEach((e,k)=>e.style.opacity=+(k===i))");
+const WHEEL = STAGE.replace('height:6000px', 'height:100vh').replace('body{', 'body{overflow:hidden;').replace('let at=-1;', 'let at=-1,Y=0;').replace('scrollY/(6000-innerHeight)', 'Y/9000').replace("addEventListener('scroll',draw)", "addEventListener('wheel',e=>{Y=Math.max(0,Math.min(8999,Y+e.deltaY));draw()})");
+
 const hits = [];
 const secret = createServer((q, r) => { hits.push(`${q.method} ${q.url}`); r.setHeader('Access-Control-Allow-Origin', '*'); r.end('SECRET-FROM-THIS-PC'); });
 secret.on('upgrade', (q, s) => { hits.push(`ws ${q.url}`); s.destroy(); });
@@ -75,7 +83,7 @@ const asked = [];
 const server = createServer((q, r) => {
   const u = q.url.split('?')[0]; asked.push({ u: q.url, ref: q.headers.referer });
   const give = (t, b) => { r.setHeader('Content-Type', t); r.end(b); };
-  if (u === '/') return give('text/html', PAGE); if (u === '/evil') return give('text/html', EVIL);
+  if (u === '/') return give('text/html', PAGE); if (u === '/evil') return give('text/html', EVIL); if (u === '/stage') return give('text/html', STAGE); if (u === '/fade') return give('text/html', FADE); if (u === '/wheel') return give('text/html', WHEEL);
   if (u === '/site.css') return give('text/css', CSS); if (u === '/site.js') return give('text/javascript', SCRIPT); if (u === '/fonts.css') return give('text/css', '.unused{color:red}');
   if (u === '/lazy.png') { if (!q.headers.referer) { r.statusCode = 403; return r.end(); } return give('image/png', png(200, 40, 40)); }
   if (u === '/hop') { r.statusCode = 302; r.setHeader('Location', `http://127.0.0.1:${spyPort}/redirect`); return r.end(); }
@@ -86,7 +94,7 @@ const server = createServer((q, r) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r)); const port = server.address().port, HERE = `http://127.0.0.1:${port}`;
 Object.assign(process.env, { WEBBY_PROJECTS_DIR: join(T, 'projects'), WEBBY_TEST_LOCAL_IMPORT: String(port) });
-const a = await launch(T, { port: suite === 'page' ? 9381 : 9382, exe: process.env.WEBBY_EXE });
+const a = await launch(T, { port: { page: 9381, stage: 9385, swaps: 9387 }[suite] || 9382, exe: process.env.WEBBY_EXE });
 const fails = async (code) => { try { await a.ev(code); return ''; } catch (e) { return e.message.split('\n')[0]; } };
 const click = async (t, scope) => { let at; for (let i = 0; i < 30 && !at; i++) { at = await a.byText(t, scope); if (!at) await sleep(150); } if (!at) throw new Error(`No button ${t}`); await a.click(...at); };
 const wait = async (code, ms) => { for (let t = 0; t < ms; t += 150) { if (await a.ev(code)) return true; await sleep(150); } return false; };
@@ -131,6 +139,25 @@ const suites = {
     const at = await b.ev(`(()=>{scrollTo({top:0,behavior:'instant'});const e=[...document.querySelectorAll('body *')].find(x=>x.className.includes&&/on-\\d/.test(x.className));const r=e.getBoundingClientRect();return [r.left+8,r.top+6]})()`);
     ok('drop-downs start hidden', !(await b.ev(see('Hidden link list')))); await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] }); await sleep(500); ok('and open on hover', await b.ev(see('Hidden link list')));
     ok('the built page has no errors', !b.errors.filter((e) => !/favicon/.test(e)).length, b.errors);
+  },
+  async stage() {
+    ok('a fixed 3D page comes in', await bring(`${HERE}/stage`));
+    const list = await a.ev(`return st.root().children.map(s=>({name:s.name,id:s.attrs.id,back:/assets/.test(s.styles.desktop['background-image']||s.styles.desktop.background||''),kids:s.children.map(n=>({t:n.type,h:n.html||'',tag:n.tag,s:n.styles.desktop,m:n.styles.mobile,a:n.attrs}))}))`), words = J(list), kid = (h) => list.flatMap((s) => s.kids).find((k) => k.h === h);
+    ok('every scene becomes a section', list.length === 4, list.map((s) => s.name)); ok('named after its heading', list[1]?.name === 'Our story', list.map((s) => s.name));
+    ok('with the text from each part of the scroll', ['Opening words here', 'We started in a small shed by the sea.', 'Boats, oars and a very long pier.', 'We answer every single letter.'].every((t) => words.includes(t)), words);
+    ok('and a different picture behind each', list.every((s) => s.back)); ok('text keeps its look and place', /rgb\(1, 200, 3\)|--accent/.test(kid('Our story')?.s.color) && kid('Our story').s['font-size'] === '44px' && Math.abs(parseFloat(kid('Our story').s.left) - 40) < 1, kid('Our story'));
+    ok('rolling letters read normally', !!kid('Rolling'), list[0]?.kids.map((k) => k.h));
+    ok('text flows normally on phones', kid('Our story')?.m?.position === 'relative', kid('Our story')?.m); ok('the menu jumps to its scene', kid('WORK')?.a.href === `#${list[2]?.id}`, kid('WORK'));
+    ok('pictures and inputs come too', list[2]?.kids.some((k) => k.t === 'image' && /^assets/.test(k.a.src)) && list[3]?.kids.some((k) => k.a.placeholder === 'you@site.com'), list);
+    const wrong = a.errors.filter((e) => !/Content Security Policy/.test(e)); ok('nothing went wrong in the editor', !wrong.length, wrong);
+  },
+  async swaps() {
+    for (const [path, what] of [['/fade', 'scenes that only fade'], ['/wheel', 'a page that only follows the wheel']]) {
+      ok(`${what} come in`, await bring(`${HERE}${path}`));
+      const got = await a.ev(`return st.root().children.map(s=>s.name+': '+s.children.map(n=>n.html||n.type).join(' | '))`);
+      ok(`${what}: one section each, nothing lost`, got.length === 4 && ['Opening words here', 'small shed', 'very long pier', 'every single letter'].every((t, i) => got[i].includes(t)), got);
+      await a.ev(`st.saveNow();document.querySelector('.brand').click();return 1`); await sleep(200); await click('Back to start'); await sleep(900);
+    }
   },
   async safety() {
     ok('the hostile page still comes in', await bring(`${HERE}/evil`)); await sleep(500);
