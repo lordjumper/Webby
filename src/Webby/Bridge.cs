@@ -12,7 +12,7 @@ namespace Webby;
 
 public sealed class Bridge(MainWindow window) : IDisposable
 {
-    public const string ProjectFile = "site.webby";
+    private const string OldName = "site.webby"; // what every project was called before 1.4.0
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static string DataDir => Environment.GetEnvironmentVariable("WEBBY_DATA_DIR") is { Length: > 0 } d
         ? d : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Webby");
@@ -34,6 +34,9 @@ public sealed class Bridge(MainWindow window) : IDisposable
     private string? _project;
     private readonly HashSet<string> _opened = new(StringComparer.OrdinalIgnoreCase);
     private StaticServer? _server;
+    private Recorder? _recorder;
+    private Phone? _phone;
+    private string? _movie;
 
     private JsonObject Settings
     {
@@ -74,19 +77,58 @@ public sealed class Bridge(MainWindow window) : IDisposable
 
     private JsonNode[] KnownProjects()
     {
-        var list = (Settings["recent"] as JsonArray ?? []).Where(r => File.Exists(Path.Combine(r!["path"]!.GetValue<string>(), ProjectFile))).Select(r => r!.DeepClone()).ToList();
+        var list = (Settings["recent"] as JsonArray ?? []).Where(r => FileIn(r!["path"]!.GetValue<string>()) is not null).Select(r => r!.DeepClone()).ToList();
         try
         {
             var skip = list.Select(r => r["path"]!.GetValue<string>()).Concat(Hidden()).ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (Directory.Exists(DefaultProjectsDir))
                 foreach (var dir in Directory.EnumerateDirectories(DefaultProjectsDir).Where(d => !skip.Contains(d)))
                 {
-                    var file = new FileInfo(Path.Combine(dir, ProjectFile));
-                    if (file.Exists) list.Add(new JsonObject { ["path"] = dir, ["name"] = ProjectName(file.FullName) ?? Path.GetFileName(dir), ["at"] = new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeMilliseconds() });
+                    if (FileIn(dir) is { } found && new FileInfo(found) is var file) list.Add(new JsonObject { ["path"] = dir, ["name"] = ProjectName(file.FullName) ?? Path.GetFileName(dir), ["at"] = new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeMilliseconds() });
                 }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return [.. list.OrderByDescending(r => r["at"]?.GetValue<long>() ?? 0)];
+    }
+
+    // ---- a project's file is named after it, such as My shop.webby
+    private readonly Dictionary<string, string> _files = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string SafeFile(string name)
+    {
+        var s = SafeName(name.Length > 100 ? name[..100] : name);
+        // Windows keeps a few names for itself
+        return (Regex.IsMatch(s, @"^(con|prn|aux|nul|com\d|lpt\d)(\.|$)", RegexOptions.IgnoreCase) ? "_" + s : s) + ".webby";
+    }
+
+    private static string? FileName(string json)
+    {
+        try { return JsonNode.Parse(json)?["name"]?.GetValue<string>() is { } n && n.Trim() != "" ? SafeFile(n) : null; }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return null; }
+    }
+
+    // the newest, if someone keeps copies side by side
+    private static string? FileIn(string dir)
+    {
+        try { return !Directory.Exists(dir) ? null : new DirectoryInfo(dir).EnumerateFiles("*.webby").Where(f => f.Name.Length > 6).OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()?.FullName; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    // where to save. The file follows when the project is renamed, but never takes the place of another one
+    private async Task<string> NamedAsync(string dir, string json)
+    {
+        await _saveLock.WaitAsync();
+        try
+        {
+            var now = _files.TryGetValue(dir, out var f) && File.Exists(f) ? f : FileIn(dir);
+            var want = Path.Combine(dir, FileName(json) ?? (now is null ? OldName : Path.GetFileName(now)));
+            if (now is null) return _files[dir] = want;
+            if (string.Equals(now, want, StringComparison.Ordinal)) return _files[dir] = now;
+            if (!SamePath(now, want) && File.Exists(want)) return _files[dir] = now;
+            try { File.Move(now, want); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return _files[dir] = now; }
+            return _files[dir] = want;
+        }
+        finally { _saveLock.Release(); }
     }
 
     private static string? ProjectName(string file)
@@ -113,7 +155,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
                 {
                     ["theme"] = Settings["theme"]?.DeepClone(), ["dark"] = IsDark(), ["recent"] = new JsonArray(recent),
                     ["projectsDir"] = DefaultProjectsDir, ["open"] = arg, ["prefs"] = Settings["prefs"]?.DeepClone(),
-                    ["test"] = Quiet.Testing && Environment.GetEnvironmentVariable("WEBBY_TEST_GUIDE") is null,
+                    ["version"] = Updates.Current.ToString(3), ["test"] = Quiet.Testing && Environment.GetEnvironmentVariable("WEBBY_TEST_GUIDE") is null,
                 };
             case "app.theme":
                 Settings["theme"] = S("theme"); SaveSettings(); window.ApplyTheme(IsDark());
@@ -121,6 +163,10 @@ public sealed class Bridge(MainWindow window) : IDisposable
             case "app.prefs":
                 Settings["prefs"] = a["prefs"]?.DeepClone(); SaveSettings();
                 return true;
+            case "update.check": return await Updates.CheckAsync();
+            case "update.page":
+                if (!Quiet.Testing) OpenUrl(Updates.Page);
+                return Updates.Page;
             case "recent.remove":
                 Settings["hidden"] = new JsonArray([.. Hidden().Where(p => !SamePath(p, S("path"))).Append(S("path")!).Select(p => (JsonNode)p)]);
                 Settings["recent"] = new JsonArray([.. (Settings["recent"] as JsonArray ?? []).Where(r => r!["path"]!.GetValue<string>() != S("path")).Select(r => r!.DeepClone())]);
@@ -132,7 +178,8 @@ public sealed class Bridge(MainWindow window) : IDisposable
             case "project.save":
                 // a save that arrives after switching tabs still belongs to the project it came from
                 var home = S("path") is { } p0 ? _opened.FirstOrDefault(x => SamePath(x, p0)) ?? throw new InvalidOperationException("That project isn't open.") : Project;
-                var (saveTo, saveJson) = (Path.Combine(home, ProjectFile), S("json")!);
+                var saveJson = S("json")!;
+                var saveTo = await NamedAsync(home, saveJson);
                 try { new History(home).BeforeSave(saveTo); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                 await WriteAtomicAsync(saveTo, saveJson);
                 return true;
@@ -164,6 +211,58 @@ public sealed class Bridge(MainWindow window) : IDisposable
             case "preview.browser":
                 Serve(Path.Combine(PreviewDir, S("name")!));
                 return _server!.Url;
+            case "video.pick":
+                var ext = S("kind") == "gif" ? "gif" : "mp4";
+                if (Quiet.Testing) { _movie = Path.Combine(DataDir, "movie." + ext); return _movie; }
+                var save = new SaveFileDialog { Title = "Save the video", FileName = SafeName(S("name")!) + "." + ext, DefaultExt = ext, Filter = ext == "gif" ? "GIF|*.gif" : "MP4 video|*.mp4", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos) };
+                _movie = save.ShowDialog(window) == true ? save.FileName : null;
+                return _movie;
+            case "video.start":
+                _recorder?.Dispose();
+                _recorder = null;
+                var made = Path.Combine(DataDir, "Video");
+                if (Directory.Exists(made)) Directory.Delete(made, true);
+                await WriteSiteAsync(made, a["site"]!.AsObject());
+                _recorder = await Recorder.StartAsync(window, made, S("page")!, a["wide"]!.GetValue<int>(), a["tall"]!.GetValue<int>(), a["scale"]!.GetValue<double>());
+                return new { height = await _recorder.HeightAsync(), spot = S("spot") is { } spot ? await _recorder.SpotAsync(spot) : 0 };
+            case "video.frame": return await (_recorder ?? throw new InvalidOperationException("The recording has stopped.")).FrameAsync(a["ms"]!.GetValue<double>(), a["y"]?.GetValue<double>());
+            case "video.write":
+                var movie = _movie ?? throw new InvalidOperationException("Choose where to save first.");
+                await using (var o = new FileStream(movie + ".part", a["first"]!.GetValue<bool>() ? FileMode.Create : FileMode.Append)) await o.WriteAsync(Convert.FromBase64String(S("data")!));
+                if (a["last"]!.GetValue<bool>()) File.Move(movie + ".part", movie, true);
+                return true;
+            case "video.stop":
+                _recorder?.Dispose();
+                _recorder = null;
+                if (_movie is not null) File.Delete(_movie + ".part");
+                try { Directory.Delete(Path.Combine(DataDir, "Video"), true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                return true;
+            case "video.reveal":
+                if (_movie is not null && File.Exists(_movie) && !Quiet.Testing) Process.Start("explorer.exe", $"/select,\"{_movie}\"");
+                return true;
+
+            case "phone.info": return new { helper = Phone.HelperInfo, state = _phone?.State() };
+            case "phone.helper":
+                await Phone.GetHelperAsync(p => window.Tell(new JsonObject { ["event"] = "phoneHelper", ["done"] = p }));
+                return true;
+            case "phone.start":
+                _phone?.Dispose();
+                _phone = null;
+                _phone = await Phone.StartAsync(Project, await PhoneSiteAsync(a["site"]!.AsObject()), a["secure"]!.GetValue<bool>(), window.Tell);
+                return _phone.State();
+            case "phone.show":
+                // another project must never reach the phone
+                if (_phone is null || !SamePath(_phone.Project, S("path")) || !SamePath(_project, S("path"))) return false;
+                var fresh = await PhoneSiteAsync(a["site"]!.AsObject());
+                _phone?.Show(fresh);
+                return true;
+            case "phone.allow": _phone?.Allow(S("id")!); return true;
+            case "phone.refuse": _phone?.Refuse(S("id")!); return true;
+            case "phone.stop":
+                _phone?.Dispose();
+                _phone = null;
+                return true;
+
             case "export.pick":
                 var pick = new OpenFolderDialog { Title = "Choose where the exported site folder goes" };
                 return pick.ShowDialog(window) == true ? pick.FolderName : null;
@@ -287,7 +386,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
         var dir = Path.Combine(parent, baseName);
         for (var i = 2; Directory.Exists(dir); i++) dir = Path.Combine(parent, $"{baseName} {i}");
         Directory.CreateDirectory(Path.Combine(dir, "assets"));
-        WriteAtomic(Path.Combine(dir, ProjectFile), json);
+        WriteAtomic(Path.Combine(dir, FileName(json) ?? SafeFile(name)), json);
         return Open(dir)!;
     }
 
@@ -300,7 +399,9 @@ public sealed class Bridge(MainWindow window) : IDisposable
             path = dlg.FileName;
         }
         var dir = File.Exists(path) ? Path.GetDirectoryName(Path.GetFullPath(path))! : Path.GetFullPath(path);
-        var json = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, ProjectFile)))!;
+        var file = File.Exists(path) ? Path.GetFullPath(path) : FileIn(dir) ?? throw new FileNotFoundException("There's no Webby project in that folder.");
+        var json = JsonNode.Parse(File.ReadAllText(file))!;
+        _files[dir] = file;
         _project = dir;
         _opened.Add(dir);
         Remember(dir, json["name"]?.GetValue<string>() ?? Path.GetFileName(dir));
@@ -454,6 +555,16 @@ public sealed class Bridge(MainWindow window) : IDisposable
         var name = DateTime.Now.Ticks.ToString();
         await WriteSiteAsync(Path.Combine(PreviewDir, name), a);
         return new { name, url = $"https://{MainWindow.PreviewHost}/{name}/" };
+    }
+
+    private async Task<string> PhoneSiteAsync(JsonObject site)
+    {
+        var all = Directory.CreateDirectory(Path.Combine(DataDir, "Phone"));
+        foreach (var old in all.EnumerateDirectories().OrderByDescending(d => d.Name).Skip(1))
+            try { old.Delete(true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        var dir = Path.Combine(all.FullName, DateTime.UtcNow.Ticks.ToString());
+        await WriteSiteAsync(dir, site);
+        return dir;
     }
 
     private void Serve(string dir)
@@ -786,7 +897,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
         return new JsonObject { ["files"] = results, ["assets"] = JsonSerializer.SerializeToNode(ListAssets(), Json) };
     }
 
-    public void Dispose() { _server?.Dispose(); _browser?.Dispose(); }
+    public void Dispose() { _server?.Dispose(); _browser?.Dispose(); _recorder?.Dispose(); _phone?.Dispose(); }
 
     private sealed class NaturalOrder : IComparer<string>
     {

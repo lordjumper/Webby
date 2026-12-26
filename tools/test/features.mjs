@@ -90,7 +90,7 @@ const fails = async (code) => { try { await a.ev(code); return ''; } catch (e) {
 const file = (s, p) => s.files.find((f) => f.path === p)?.text || '';
 const click = async (t, scope) => { const at = await a.byText(t, scope); if (!at) throw new Error(`No button ${t}`); await a.click(...at); };
 const waitFor = async (code, ms = 15000) => { for (let t = 0; t < ms; t += 100) { if (await a.ev(code)) return true; await sleep(100); } return false; };
-const saved = async (dir) => { await a.ev('await st.saveNow();return 1'); return JSON.parse(read(join(dir, 'site.webby'))); };
+const saved = async (dir) => { await a.ev('await st.saveNow();return 1'); return JSON.parse(read(join(dir, readdirSync(dir).find((f) => /.\.webby$/.test(f))))); };
 
 const suites = {
   async site() {

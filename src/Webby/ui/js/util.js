@@ -1,8 +1,9 @@
+import { nowTip } from './keys.js';
 export function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
     if (v === undefined || v === null || v === false) continue;
-    if (k === 'class') el.className = v;
+    if (k === 'class') el.className = v; else if (k === 'title') el.title = nowTip(v);
     else if (k === 'style' && typeof v === 'object') for (const [p, x] of Object.entries(v)) p.startsWith('--') ? el.style.setProperty(p, x) : (el.style[p] = x);
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k in el && !['list', 'form', 'type', 'width', 'height'].includes(k)) el[k] = v;

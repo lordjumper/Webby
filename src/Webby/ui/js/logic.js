@@ -5,6 +5,9 @@ import * as st from './store.js';
 import { NODES, GROUPS, KINDS, WAYS, defaults, visible, shape, logicProblems, syncColumns, inOrder, leftovers, dropLeftovers } from './logic-nodes.js';
 import { live, initLive, start as startLive, stop as stopLive, pause as pauseLive, next as nextStep } from './logic-live.js';
 import { readCode, SAMPLE } from './logic-code.js';
+import { codeGuide } from './code-guide.js';
+import { asCode, canCode } from './logic-ascode.js';
+import { expand, unpack, draft, finish, collapse, refresh, shapeOf, usesOf, within } from './logic-own.js';
 import { pickAsset } from './left.js';
 import { STARTERS, EVERYDAY } from './logic-starters.js';
 import { valueDialog as openValue } from './logic-values.js';
@@ -17,7 +20,8 @@ const cards = new Map(), views = new Map();
 export const logicOpen = () => open;
 const graph = () => st.page().logic || { vars: [], nodes: [], wires: [] };
 const nodeAt = (id) => graph().nodes.find((n) => n.id === id);
-const shown = (l) => new Set(l.nodes.filter((n) => n.t === 'show' && n.p.op !== 'hide').map((n) => n.p.el));
+const own = () => state.project.steps || [];
+const shown = (l) => new Set(expand(l, own()).nodes.filter((n) => n.t === 'show' && n.p.op !== 'hide').map((n) => n.p.el));
 const edit = (fn, key = '') => st.commit(() => { const l = st.page().logic ||= { vars: [], nodes: [], wires: [], order: 1 }, was = shown(l); if (!l.order) { inOrder(l.wires, l); l.order = 1; } fn(l); tidy(l); syncColumns(l); const now = shown(l); was.forEach((id) => { const e = id && !now.has(id) && M.find(st.root(), id); if (e) delete e.away; }); }, key && `logic:${key}`); // nothing stays hidden once no step shows it
 export { edit as editLogic };
 const toWorld = (x, y) => { const r = area.getBoundingClientRect(); return [(x - r.left - view.x) / view.z, (y - r.top - view.y) / view.z]; };
@@ -25,7 +29,7 @@ const toWorld = (x, y) => { const r = area.getBoundingClientRect(); return [(x -
 export function initLogic(el) {
   host = el; lines = document.createElementNS(SVG, 'svg'); lines.setAttribute('class', 'lg-lines');
   world = h('div', { class: 'lg-world' }); world.append(lines);
-  area = h('div', { class: 'lg-area' }, world, h('div', { class: 'bd-bar' }, h('button', { class: 'btn lg-go', title: 'Run the page beside its logic and watch each step', onclick: () => (live.on ? stopLive() : startLive()) }), h('button', { class: 'btn lg-check', hidden: true, onclick: (e) => faultList(e.currentTarget) }), h('button', { class: 'btn lg-gbtn', title: 'Group the chosen steps (Ctrl G)', hidden: true, onclick: () => group() }, icon('group', 15), 'Group'), h('button', { class: 'btn', title: 'Add a working game or shop cart to the bottom of this page', onclick: starters }, icon('puzzle', 15), 'Ready-made'), iconBtn('maximize', 'Show everything (Ctrl 0)', () => fitLogic())));
+  area = h('div', { class: 'lg-area' }, world, h('div', { class: 'bd-bar' }, h('button', { class: 'btn lg-go', title: 'Run the page beside its logic and watch each step', onclick: () => (live.on ? stopLive() : startLive()) }), h('button', { class: 'btn lg-check', hidden: true, onclick: (e) => faultList(e.currentTarget) }), h('button', { class: 'btn lg-gbtn', title: 'Group the chosen steps (Ctrl G)', hidden: true, onclick: () => group() }, icon('group', 15), 'Group'), h('button', { class: 'btn lg-obtn', title: 'Save the chosen steps as one step you can use again', hidden: true, onclick: () => saveStep() }, icon('package', 15), 'Make one step'), h('button', { class: 'btn', title: 'Add a working game or shop cart to the bottom of this page', onclick: starters }, icon('puzzle', 15), 'Ready-made'), iconBtn('maximize', 'Show everything (Ctrl 0)', () => fitLogic())));
   side = h('div', { class: 'lg-side' }); host.append(side, area); suggestNames();
   initLive(host, { node: nodeAt, name: (id) => id && M.find(st.root(), id)?.name, paint: paintLive, show: goSee, follow, toggle: () => { const w = area.clientWidth, a = area.getBoundingClientRect(), all = [...cards.values()].every((c) => { const r = c.el.getBoundingClientRect(); return !r.width || (r.left >= a.left && r.right <= a.right && r.top >= a.top && r.bottom <= a.bottom); }); host.classList.toggle('live', live.on); goLabel(); if (!open) return; if (all) fitLogic(); else { view.x += (area.clientWidth - w) / 2; pan(); } } }); goLabel();
   area.addEventListener('pointerdown', (e) => {
@@ -34,13 +38,12 @@ export function initLogic(el) {
     if (e.shiftKey) return lasso(e);
     const { x, y } = view; drag(e, { cursor: 'grabbing', move: (dx, dy) => { view.x = x + dx; view.y = y + dy; pan(); } });
   });
-  area.addEventListener('contextmenu', (e) => { e.preventDefault(); const gr = e.target.closest('[data-group]'); if (gr) return groupMenu({ x: e.clientX, y: e.clientY }, gr.dataset.group); const c = e.target.closest('.lg-card'); if (c) { if (!sel.has(c.dataset.id)) choose([c.dataset.id]); return menu({ x: e.clientX, y: e.clientY }, [['Copy', copy, { key: 'Ctrl C' }], ['Duplicate', () => { copy(); paste(); }, { key: 'Ctrl D' }], ['Unplug', unplug], '-', ['Group', () => group(), { key: 'Ctrl G' }], ...(chosen().some((n) => n.g) ? [['Take out of the group', ungroup, { key: 'Ctrl Shift G' }]] : []), '-', ['Delete', remove, { danger: true, key: 'Del' }]]); } addMenu(e.clientX, e.clientY); });
+  area.addEventListener('contextmenu', (e) => { e.preventDefault(); const gr = e.target.closest('[data-group]'); if (gr) return groupMenu({ x: e.clientX, y: e.clientY }, gr.dataset.group); const c = e.target.closest('.lg-card'); if (c) { if (!sel.has(c.dataset.id)) choose([c.dataset.id]); return menu({ x: e.clientX, y: e.clientY }, [['Copy', copy, { key: 'Ctrl C' }], ['Duplicate', () => { copy(); paste(); }, { key: 'Ctrl D' }], ['Unplug', unplug], ...codable(c.dataset.id), '-', ['Make one step', () => saveStep(), { icon: 'package' }], ['Group', () => group(), { key: 'Ctrl G' }], ...(chosen().some((n) => n.g) ? [['Take out of the group', ungroup, { key: 'Ctrl Shift G' }]] : []), '-', ['Delete', remove, { danger: true, key: 'Del' }]]); } addMenu(e.clientX, e.clientY); });
   area.addEventListener('wheel', (e) => {
     if (!e.ctrlKey && e.target.closest('.cm-scroller')) return;
     e.preventDefault();
     if (!e.ctrlKey) { view.x -= e.shiftKey ? e.deltaY : e.deltaX; view.y -= e.shiftKey ? 0 : e.deltaY; return pan(); }
-    const r = area.getBoundingClientRect(), z = clamp(view.z * (e.deltaY < 0 ? 1.12 : 1 / 1.12), 0.04, 2), k = z / view.z, x = e.clientX - r.left, y = e.clientY - r.top;
-    view = { z, x: x - (x - view.x) * k, y: y - (y - view.y) * k }; pan();
+    const r = area.getBoundingClientRect(); zoomTo(clamp((zoom?.view === view ? zoom.z : view.z) * Math.exp(-clamp(e.deltaMode ? e.deltaY * 33 : e.deltaY, -200, 200) * 0.00113), 0.04, 2), e.clientX - r.left, e.clientY - r.top);
   }, { passive: false });
   st.on('doc', soon); st.on('page', () => { if (open) { sel.clear(); wire = null; wipe(); fresh = true; const s = side.querySelector('.scroll'); if (s) s.scrollTop = 0; look(); soon(); } });
   st.on('sel', () => { if (picking && state.sel.length) donePicking(state.sel.at(-1)); });
@@ -48,13 +51,14 @@ export function initLogic(el) {
 const look = () => { const was = views.get(st.page().id); if (was) view = was; else { view = { x: 60, y: 60, z: 1 }; requestAnimationFrame(() => fitLogic()); } views.set(st.page().id, view); };
 export function showLogic(on) {
   if (open === on) return; open = on; host.hidden = !on; $('#app').classList.toggle('boarding', on || !$('#board').hidden);
-  if (!on) { stopLive(); closePopover(); joining = null; untip(); writing.clear(); wipe(); return; }
+  if (!on) { stopLive(); closePopover(); joining = null; untip(); writing.clear(); shrink(); wipe(); return; }
   query = ''; fresh = true; look(); draw();
 }
 const wipe = () => { cards.forEach((c) => c.el.remove()); cards.clear(); frames.forEach((f) => f.el.remove()); frames.clear(); naming = null; };
 const soon = () => { if (open && !queued) queued = requestAnimationFrame(() => { queued = 0; if (open) draw(); }); };
 
 // ---- side panel
+let sided = '', sideFor; // what it last showed, so moving a step doesn't build the whole list again
 function drawSide() {
   untip();
   const top = side.querySelector('.scroll')?.scrollTop || 0, l = graph(), list = h('div', { class: 'scroll' }), typing = document.activeElement === side.querySelector('.search');
@@ -62,8 +66,8 @@ function drawSide() {
     const q = query.toLowerCase(), hit = (d) => !q || d.l.toLowerCase().includes(q) || d.say.toLowerCase().includes(q);
     list.replaceChildren(
       ...(q ? [] : [h('h3', {}, 'Values'), h('div', { class: 'blist' }, l.vars.map((v) => h('div', { class: 'blk' }, h('button', { title: `Change ${v.name}`, onclick: () => valueDialog(v) }, icon({ number: 'hash', yesno: 'toggle-left', list: 'list', table: 'table-2', text: 'type' }[v.type] || 'type', 15), h('span', { class: 'grow clip' }, v.name), h('small', { class: 'clip', 'data-var': v.id }, live.vars[v.id] !== undefined ? short(live.vars[v.id]) : short(v.value))), iconBtn('x', `Delete ${v.name}`, () => dropValue(v), { size: 13 }))), h('button', { class: 'btn small', onclick: () => valueDialog() }, icon('plus', 14), 'New value')), ...(groups().length ? [h('h3', {}, 'Groups'), h('div', { class: 'lg-list' }, groups().map((g) => h('button', { class: 'lg-tile lg-gtile', style: tint(g), title: `Go to ${g.name}`, onclick: () => showGroup(g.id) }, h('i'), h('span', { class: 'grow clip' }, g.name), h('small', {}, members(g.id).length))))] : [])]),
-      ...GROUPS.flatMap(([g, label]) => { const items = Object.entries(NODES).filter(([t, d]) => d.g === g && hit(d) && (q || every() || COMMON.includes(t))); return items.length ? [h('h3', {}, label), h('div', { class: 'lg-list' }, items.map(([t, d]) => tile(t, d)), ...(g === 'own' ? mine().filter((n) => !q || shape(n).l.toLowerCase().includes(q)).map((n) => tile('code', shape(n), n.p)) : []))] : []; }));
-    if (!q) list.append(h('button', { class: 'btn small lg-every', onclick: () => { st.emit('pref', { allSteps: !every() }); drawSide(); } }, icon(every() ? 'chevron-up' : 'chevron-down', 14), every() ? 'Just the common steps' : `All ${Object.keys(NODES).length} steps`));
+      ...GROUPS.flatMap(([g, label]) => { const items = Object.entries(NODES).filter(([t, d]) => d.g === g && !d.hide && hit(d) && (q || every() || COMMON.includes(t))); const made = g === 'own' ? own().filter((s) => !q || s.name.toLowerCase().includes(q)) : []; return items.length || made.length ? [h('h3', {}, label), h('div', { class: 'lg-list' }, made.map((s) => tile('own', ownShape(s), { step: s.id })), items.map(([t, d]) => tile(t, d)), ...(g === 'own' ? mine().filter((n) => !q || shape(n).l.toLowerCase().includes(q)).map((n) => tile('code', shape(n), n.p)) : []))] : []; }));
+    if (!q) list.append(h('button', { class: 'btn small lg-every', onclick: () => { st.emit('pref', { allSteps: !every() }); drawSide(); } }, icon(every() ? 'chevron-up' : 'chevron-down', 14), every() ? 'Just the common steps' : `All ${Object.values(NODES).filter((d) => !d.hide).length} steps`));
     if (!list.children.length) list.append(h('p', { class: 'hint pad' }, `No step called “${query}”. Add Custom code to write your own.`), h('div', { class: 'lg-list' }, tile('code', NODES.code)));
   };
   fill();
@@ -74,6 +78,7 @@ function drawSide() {
 const COMMON = ['load', 'click', 'enter', 'every', 'if', 'wait', 'set', 'text', 'show', 'message', 'go', 'move', 'sound', 'code'], every = () => !!(state.prefs?.allSteps ?? state.prefs?.allSettings);
 const short = (v) => { const s = Array.isArray(v) && typeof v[0] === 'object' ? `${v.length} row${v.length === 1 ? '' : 's'}` : Array.isArray(v) ? v.join(', ') : v === true ? 'yes' : v === false ? 'no' : String(v ?? ''); return s.length > 18 ? `${s.slice(0, 17)}…` : s; };
 // custom steps already written in this project, to use again
+const ownShape = (s) => ({ ...shape({ t: 'own', p: { shape: shapeOf(s) } }), say: `Your own step, made of ${s.nodes.length} step${s.nodes.length === 1 ? '' : 's'}. Right-click it here to rename or delete it.` });
 const mine = () => { const out = new Map(); for (const p of state.project.pages) for (const n of p.logic?.nodes || []) if (n.t === 'code' && n.p.shape && !n.p.err) out.set(n.p.code, n); return [...out.values()]; };
 // what a step does, beside it, as soon as the pointer rests on it
 let tipEl;
@@ -85,7 +90,7 @@ function tip(at, d) {
 }
 const words = (l) => { const w = l.map((x) => String(typeof x === 'function' ? '' : x).toLowerCase()); return w.length > 1 ? `${w.slice(0, -1).join(', ')} and ${w.at(-1)}` : w[0] || ''; };
 const hints = (d) => ({ onpointerenter: (e) => tip(e.currentTarget, d), onpointerleave: untip, onfocus: (e) => { if (e.currentTarget.matches(':focus-visible')) tip(e.currentTarget, d); }, onblur: untip });
-const tile = (t, d, p) => h('button', { class: `lg-tile is-${d.g}`, 'aria-description': d.say, ...hints(d), onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); untip(); add(t, undefined, undefined, null, p); } }, onpointerdown: (e) => {
+const tile = (t, d, p) => h('button', { class: `lg-tile is-${d.g}`, 'aria-description': d.say, ...hints(d), oncontextmenu: (e) => { if (t !== 'own') return; e.preventDefault(); untip(); ownMenu({ x: e.clientX, y: e.clientY }, p.step); }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); untip(); add(t, undefined, undefined, null, p); } }, onpointerdown: (e) => {
   if (e.button) return; let ghost;
   drag(e, { cursor: 'grabbing', move: (dx, dy, ev) => { if (!ghost && Math.hypot(dx, dy) < 5) return; untip(); ghost ||= document.body.appendChild(h('div', { class: 'ghost' }, icon(d.i, 15), d.l)); ghost.style.left = `${ev.clientX + 10}px`; ghost.style.top = `${ev.clientY + 10}px`; },
     up: (dx, dy, ev) => { ghost?.remove(); if (!ghost) return add(t, undefined, undefined, null, p); const r = area.getBoundingClientRect(); if (ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom) { const [x, y] = toWorld(ev.clientX, ev.clientY); add(t, x - 20, y - 16, null, p); } } });
@@ -104,18 +109,19 @@ function dropValue(v) {
 function draw() {
   const active = document.activeElement?.closest?.('.lg-card [data-f]'), key = active && [active.closest('.lg-card').dataset.id, active.dataset.f];
   const l = graph(), bad = new Map(), seen = new Map(); M.walk(st.root(), (n) => { seen.set(n.id, n); }); faults = logicProblems(st.page(), (id) => seen.get(id), state.project.pages); for (const b of faults) bad.set(b.id, [...(bad.get(b.id) || []), b]);
-  cards.forEach((c, id) => { if (!l.nodes.some((n) => n.id === id)) { c.el.remove(); cards.delete(id); sel.delete(id); writing.delete(id); } });
+  cards.forEach((c, id) => { if (!l.nodes.some((n) => n.id === id)) { c.el.remove(); cards.delete(id); sel.delete(id); writing.delete(id); } }); if (big && !writing.has(big.id)) shrink();
   const names = new Map([...seen].map(([id, n]) => [id, n.name])), grown = [], told = [...new Set(l.nodes.filter((n) => n.t === 'named' && n.p.name).map((n) => n.p.name))];
   for (const n of l.nodes) {
     const d = shape(n); if (!d) continue;
-    const plugs = l.wires.filter((w) => w.to === n.id || w.from === n.id).map((w) => [w.from, w.port, w.to, w.into]), sig = JSON.stringify([n.t, writing.has(n.id) ? Object.entries(n.p).filter(([k]) => !['code', 'shape', 'err'].includes(k)) : n.p, plugs, writing.has(n.id) ? '' : bad.get(n.id), l.vars.map((v) => [v.id, v.name, v.type, v.cols]), d.f.filter((f) => f.t === 'el').map((f) => names.get(n.p[f.k])), state.project.pages.map((p) => p.name), writing.has(n.id), n.t === 'call' && told]);
+    const plugs = l.wires.filter((w) => w.to === n.id || w.from === n.id).map((w) => [w.from, w.port, w.to, w.into]), sig = JSON.stringify([n.t, writing.has(n.id) ? Object.entries(n.p).filter(([k]) => !['code', 'shape', 'err'].includes(k)) : n.p, plugs, writing.has(n.id) ? '' : bad.get(n.id), l.vars.map((v) => [v.id, v.name, v.type, v.cols]), d.f.filter((f) => f.t === 'el').map((f) => names.get(n.p[f.k])), state.project.pages.map((p) => p.name), writing.has(n.id), big?.id === n.id, n.t === 'call' && told]);
     let c = cards.get(n.id);
     if (!c || c.sig !== sig) { const el = card(n, d, l, bad.get(n.id), names); c ? c.el.replaceWith(el) : world.append(el); if (c && !writing.has(n.id)) grown.push([n, c.h]); c = { el, sig, h: c?.h }; cards.set(n.id, c); }
     c.x = n.x; c.y = n.y; c.el.hidden = !!shutIn(n);
   }
   drawGroups(names); if (fresh) { fresh = false; unstack(); } else grown.forEach(([n, h]) => makeRoom(n, h)); cards.forEach((c, id) => { if (!c.el.hidden && !writing.has(id)) c.h ??= c.el.offsetHeight; });
   if (key) { const f = cards.get(key[0])?.el.querySelector(`[data-f="${key[1]}"]`); if (f && !f.contains(document.activeElement)) (f.matches('input,select,textarea,button') ? f : f.querySelector('input,select,textarea,button'))?.focus({ preventScroll: true }); }
-  drawSide(); faultButton(); area.classList.toggle('none', !l.nodes.length); if (live.on && !l.nodes.length) stopLive();
+  const has = JSON.stringify([st.page().id, l.vars, groups().map((g) => [g.id, g.name, g.color]), (state.project.steps || []).map((s) => [s.id, s.name, s.nodes.length, shapeOf(s)]), mine().map((n) => n.p.code), every(), live.on]);
+  if (sided !== has || sideFor !== state.project || !side.firstChild) { sided = has; sideFor = state.project; drawSide(); } faultButton(); area.classList.toggle('none', !l.nodes.length); if (live.on && !l.nodes.length) stopLive();
   area.querySelector('.lg-empty')?.remove(); if (!l.nodes.length) area.append(h('div', { class: 'lg-empty' }, h('strong', {}, 'Make this page do something'), h('p', {}, 'The easy way is to choose something on your page and say what it does. Webby puts the steps here for you.'), h('div', {}, h('button', { class: 'btn primary', onclick: () => st.emit('does') }, icon('mouse-pointer-click', 15), 'Start from the page')), h('p', {}, 'Or add something ready-made, with its own section to try straight away.'), [EVERYDAY, STARTERS].map((l) => h('div', {}, l.map((s) => h('button', { class: 'btn', onclick: () => useStarter(s) }, icon(s.icon, 15), s.name))))));
   place(); if (live.on) paintLive();
 }
@@ -139,9 +145,9 @@ function card(n, d, l, problems = [], names) {
     return h('div', { class: `lg-row ${name ? '' : 'bare'} ${wrong ? 'wrong' : ''}`, title: wrong?.text, 'data-row': f.k }, f.t === 'val' ? port('in', 'val', f.k, name || 'Value', !!w) : null, name ? h('span', { class: 'lg-lb' }, name) : null, c);
   };
   const outs = (list, kind) => list.map(([k, label]) => h('div', { class: `lg-out ${kind}`, 'data-gives': kind === 'val' ? k : undefined }, h('span', {}, label), port('out', kind, k, label, used(k))));
-  return h('div', { class: `lg-card is-${d.g} ${sel.has(id) ? 'on' : ''} ${writing.has(id) ? 'wide' : ''}`, 'data-id': id, role: 'group', 'aria-label': d.l, tabIndex: 0, onpointerdown: (e) => lift(e, id), onfocus: (e) => { if (e.target === e.currentTarget && !sel.has(id) && e.currentTarget.matches(':focus-visible')) choose([id]); } },
-    h('header', {}, d.takes ? port('in', 'flow', 'in', 'Start here', !!into('in')) : null, h('span', { class: 'lg-ic', ...hints(d) }, icon(d.i, 15)), h('strong', {}, d.l), n.t === 'code' && !writing.has(id) ? iconBtn('pencil', 'Change the code', () => openStep(id), { size: 13 }) : null, problems.length ? h('span', { class: `lg-bad ${problems.every((b) => b.soft) ? 'soft' : ''}`, title: problems.map((b) => b.text).join('\n') }, icon(problems.every((b) => b.soft) ? 'info' : 'triangle-alert', 14)) : null),
-    writing.has(id) ? writing.get(id).el : null, visible(n).map(field), outs(d.out, 'flow'), outs(d.gives, 'val'));
+  return h('div', { class: `lg-card is-${d.g} ${sel.has(id) ? 'on' : ''} ${writing.has(id) && big?.id !== id ? 'wide' : ''}`, 'data-id': id, role: 'group', 'aria-label': d.l, tabIndex: 0, onpointerdown: (e) => lift(e, id), onfocus: (e) => { if (e.target === e.currentTarget && !sel.has(id) && e.currentTarget.matches(':focus-visible')) choose([id]); } },
+    h('header', {}, d.takes ? port('in', 'flow', 'in', 'Start here', !!into('in')) : null, h('span', { class: 'lg-ic', ...hints(d) }, icon(d.i, 15)), h('strong', {}, d.l), n.t === 'code' && !writing.has(id) ? iconBtn('pencil', 'Change the code', () => openStep(id), { size: 13 }) : null, n.t === 'code' && !writing.has(id) ? iconBtn('maximize-2', 'Change the code in a big window', () => openStep(id, true), { size: 13 }) : null, n.t === 'own' ? iconBtn('pencil', 'Open it up to change it', () => openOwn(id), { size: 13 }) : null, problems.length ? h('span', { class: `lg-bad ${problems.every((b) => b.soft) ? 'soft' : ''}`, title: problems.map((b) => b.text).join('\n') }, icon(problems.every((b) => b.soft) ? 'info' : 'triangle-alert', 14)) : null),
+    big?.id === id ? h('p', { class: 'hint lg-away' }, 'Open in the big window') : writing.has(id) ? writing.get(id).el : null, visible(n).map(field), outs(d.out, 'flow'), outs(d.gives, 'val'));
 }
 // a short list written as tags
 function chips(v, set) {
@@ -150,20 +156,37 @@ function chips(v, set) {
   return h('div', { class: 'in lg-chips' }, all.map((x) => h('span', {}, x, h('button', { title: `Remove ${x}`, 'aria-label': `Remove ${x}`, onclick: () => set(all.filter((y) => y !== x).join(', ')) }, icon('x', 11)))), i);
 }
 // ---- writing a step in code: the card opens up, and folds away again when it's done
-const writing = new Map();
-async function openStep(id) {
+const writing = new Map(); let big = null;
+// the same editor, in a window of its own
+function shrink() { big?.el.remove(); big = null; }
+function grow(id) {
+  const w = writing.get(id); if (!w) return; const was = big?.id === id; shrink(); w.size.replaceChildren(icon(was ? 'maximize-2' : 'minimize-2', 15)); w.size.title = was ? 'Big window' : 'Back to the small box'; w.size.setAttribute('aria-label', w.size.title);
+  if (!was) { const el = h('div', { class: 'dim', onpointerdown: (e) => { if (e.target === el) closeStep(id); } }, h('div', { class: 'dialog lg-big', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Custom code' }, h('header', {}, icon('braces', 16), h('h2', {}, shape(nodeAt(id)).l), iconBtn('x', 'Done', () => closeStep(id))), h('div', { class: 'lg-both' }, w.el))); big = { id, el }; document.body.append(el); }
+  draw(); w.ed?.focus(); if (was) requestAnimationFrame(() => { cardIntoView(id); wires(); });
+}
+// the guide sits beside the code, so both can be read
+function guide(id) {
+  if (big?.id !== id) grow(id); const both = big?.el.querySelector('.lg-both'), w = writing.get(id); if (!both) return; const old = both.querySelector('.cg'); if (old) { old.remove(); return w.ed.focus(); }
+  const use = (code, whole) => {
+    const v = w.ed.view, doc = v.state.doc, at = v.state.selection.main; let { from, to } = at, text = code;
+    if (whole) { from = 0; to = doc.length; } else if (!from && !to && /\{[ \t]*\n/.test(doc.toString())) { const open = /\{[ \t]*\n/.exec(doc.toString()); from = to = open.index + open[0].length; text = `  ${code}\n`; } else { const line = doc.lineAt(from), empty = !line.text.trim(); if (from === to) { from = to = empty ? line.from : line.to; const pad = /^\s*/.exec(empty && line.number > 1 ? doc.line(line.number - 1).text : line.text)[0], deep = empty && line.number > 1 && /\{\s*$/.test(doc.line(line.number - 1).text) || !empty && /\{\s*$/.test(line.text) ? '  ' : ''; if (empty) to = line.to; text = `${empty ? '' : '\n'}${pad || (line.number > 1 || !empty) && '  ' || ''}${pad ? deep : ''}${code}`; } }
+    v.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length }, scrollIntoView: true }); w.ed.focus();
+  };
+  both.append(codeGuide(use, () => guide(id))); both.querySelector('.cg input').focus();
+}
+async function openStep(id, wide) {
   const n = nodeAt(id); if (!n || writing.has(id)) return;
-  const box = h('div', { class: 'cm-host' }), say = h('p', { class: 'lg-io', role: 'status' }), w = { el: h('div', { class: 'lg-code', onpointerdown: (e) => e.stopPropagation(), oncontextmenu: (e) => e.stopPropagation(), onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeStep(id); } else if ((e.ctrlKey || e.metaKey) && ['Enter', 's'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); closeStep(id); } } }, box, say, h('footer', {}, h('span', { class: 'hint grow' }, 'The names in the brackets are its inputs. What it returns are its outputs.'), iconBtn('circle-question-mark', 'What you can write', (e) => codeHelp(e.currentTarget), { size: 15 }), h('button', { class: 'btn small primary', onclick: () => closeStep(id) }, 'Done'))) };
-  writing.set(id, w); draw(); choose([id]);
+  const size = iconBtn('maximize-2', 'Big window', () => grow(id), { size: 15 }), box = h('div', { class: 'cm-host' }), say = h('p', { class: 'lg-io', role: 'status' }), w = { size, el: h('div', { class: 'lg-code', onpointerdown: (e) => e.stopPropagation(), oncontextmenu: (e) => e.stopPropagation(), onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeStep(id); } else if ((e.ctrlKey || e.metaKey) && ['Enter', 's'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); closeStep(id); } } }, box, say, h('footer', {}, h('span', { class: 'hint grow' }, 'The names in the brackets are its inputs. What it returns are its outputs.'), iconBtn('book-open', 'Code guide', () => guide(id), { size: 15 }), size, h('button', { class: 'btn small primary', onclick: () => closeStep(id) }, 'Done'))) };
+  writing.set(id, w); if (wide) grow(id); else draw(); choose([id]);
   const { createEditor } = await import('./vendor/codemirror.js'); let turn = 0;
-  const look = async () => { const me = ++turn, r = await readCode(w.ed.get()); if (me !== turn) return; say.classList.toggle('bad', !!r.err); say.replaceChildren(...(r.err ? [icon('triangle-alert', 13), r.err] : [h('b', {}, 'In '), r.ins.map((x) => x.l).join(', ') || 'nothing', h('b', {}, ' Out '), [...(r.outs.length > 1 || r.outs[0][0] !== 'out' ? r.outs.map((o) => `${o[1]} →`) : []), ...r.gives.map((g) => g[1])].join(', ') || 'nothing'])); if (writing.get(id) === w && w.ed.get() !== (nodeAt(id)?.p.code || SAMPLE)) keep(id, w.ed.get(), r); };
-  if (writing.get(id) !== w) return; w.ed = createEditor(box, look); w.ed.set(n.p.code || SAMPLE, 'js', false); look(); w.ed.focus(); requestAnimationFrame(() => { cardIntoView(id); wires(); });
+  const look = async () => { const me = ++turn, r = await readCode(w.ed.get()); if (me !== turn) return; if (!r.err && big?.id === id) big.el.querySelector('h2').textContent = r.l; say.classList.toggle('bad', !!r.err); say.replaceChildren(...(r.err ? [icon('triangle-alert', 13), r.err] : [h('b', {}, 'In '), r.ins.map((x) => x.l).join(', ') || 'nothing', h('b', {}, ' Out '), [...(r.outs.length > 1 || r.outs[0][0] !== 'out' ? r.outs.map((o) => `${o[1]} →`) : []), ...r.gives.map((g) => g[1])].join(', ') || 'nothing'])); if (writing.get(id) === w && w.ed.get() !== (nodeAt(id)?.p.code || SAMPLE)) keep(id, w.ed.get(), r); };
+  if (writing.get(id) !== w) return; w.ed = createEditor(box, look); w.ed.set(n.p.code || SAMPLE, 'js', false); look(); w.ed.focus(); if (big?.id !== id) requestAnimationFrame(() => { cardIntoView(id); wires(); });
 }
 // saved as it's typed, so nothing is lost by leaving
 function keep(id, code, r) { edit((l) => { const x = l.nodes.find((q) => q.id === id); if (!x) return; x.p.code = code; if (r.err) { x.p.err = r.err; return; } delete x.p.err; const { err, ...s } = r; x.p.shape = s; }, `code:${id}`); }
 async function closeStep(id) {
-  const w = writing.get(id), n = nodeAt(id); if (!w?.ed || !n) { writing.delete(id); return soon(); }
-  const code = w.ed.get(), r = await readCode(code); writing.delete(id); document.activeElement?.blur?.();
+  const w = writing.get(id), n = nodeAt(id); if (!w?.ed || !n) { writing.delete(id); shrink(); return soon(); }
+  const code = w.ed.get(), r = await readCode(code); writing.delete(id); shrink(); document.activeElement?.blur?.();
   if (code !== n.p.code || !n.p.shape) keep(id, code, r);
   let lost = 0; if (r.err) { soon(); return toast('It still has a mistake, so it won’t run yet.'); }
   const x = nodeAt(id); if (!x) return;
@@ -172,13 +195,6 @@ async function closeStep(id) {
   soon(); if (lost) toast(`${lost} line${lost > 1 ? 's' : ''} came off, because ${lost > 1 ? 'those dots are' : 'that dot is'} gone.`, ['Undo', st.doUndo]);
 }
 function cardIntoView(id) { const c = cards.get(id); if (!c) return; const a = area.getBoundingClientRect(), r = c.el.getBoundingClientRect(), dx = r.right > a.right - 20 ? a.right - 20 - r.right : 0, dy = r.bottom > a.bottom - 70 ? Math.max(a.bottom - 70 - r.bottom, a.top + 20 - r.top) : 0; if (dx || dy) { view.x += dx; view.y += dy; place(); } }
-const codeHelp = (at) => popover(at, h('div', { class: 'lg-help' }, ...[
-  ['Inputs', 'Each name in the brackets gets a dot and a box. Add = 20 to use 20 when the box is empty.', 'function addTax(price, rate = 20)'],
-  ['An element as an input', 'Start the name with $ to choose something on your page.', 'function bigger($photo)'],
-  ['Outputs', 'Return names in curly brackets and each gets a dot. Return one thing and you get Result.', 'return { tax, total }'],
-  ['More than one way out', 'Pick a way by name. You can hand on values too.', "return go('Found', { name })"],
-  ['Waiting for something', 'Put async in front of function, then use await.', 'async function getPrice(item)'],
-].flatMap(([t, b, c]) => [h('strong', {}, t), h('p', {}, b), h('code', {}, c)])), { width: 330 });
 export function elementMenu(at, set, clear, from) {
   const list = h('div', { class: 'scrolly lg-els' });
   const fill = (q = '') => { const out = []; const go = (n, deep) => (n.children || []).forEach((c) => { if (!q || c.name.toLowerCase().includes(q)) out.push(h('button', { style: { paddingLeft: `${9 + (q ? 0 : deep * 12)}px` }, onclick: () => { closePopover(); set(c.id); } }, icon(M.TYPES[c.type]?.icon || 'square', 14), h('span', { class: 'clip' }, c.name))); go(c, deep + 1); }); go(st.root(), 0); list.replaceChildren(...out); };
@@ -211,11 +227,24 @@ function lasso(e) {
   drag(e, { move: (dx, dy, ev) => { const x = Math.min(e.clientX, ev.clientX), y = Math.min(e.clientY, ev.clientY); Object.assign(box.style, { left: `${x - r.left}px`, top: `${y - r.top}px`, width: `${Math.abs(dx)}px`, height: `${Math.abs(dy)}px` }); },
     up: () => { const b = box.getBoundingClientRect(), hit = (el) => { const q = el.getBoundingClientRect(); return q.width && q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top; }; box.remove(); choose([...[...cards].filter(([, c]) => hit(c.el)).map(([id]) => id), ...groups().filter((g) => g.shut && hit(frames.get(g.id).el)).flatMap((g) => members(g.id).map((n) => n.id))]); } });
 }
+// glides to a size, keeping what's under the pointer where it is
+let zoom = null, saidZ = 0;
+function zoomTo(z, x, y) {
+  const going = zoom?.view === view; zoom = { z, x, y, view, at: going ? zoom.at : performance.now() }; if (going) return;
+  const step = (now) => {
+    if (!zoom || zoom.view !== view) { zoom = null; return; }
+    const far = Math.log(zoom.z / view.z), done = Math.abs(far) < 0.002 || matchMedia('(prefers-reduced-motion: reduce)').matches, to = done ? zoom.z : view.z * Math.exp(far * (1 - Math.exp(-Math.min(64, Math.max(1, now - zoom.at)) / 45))), k = to / view.z;
+    view.x = zoom.x - (zoom.x - view.x) * k; view.y = zoom.y - (zoom.y - view.y) * k; view.z = to; zoom.at = now; pan(); if (done) zoom = null; else requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+// only the titles of groups need to know the size, so nothing else is worked out again
+function sizeTitles() { saidZ = clamp(view.z, 0.16, 1); frames.forEach((f) => f.el.style.setProperty('--z', saidZ)); world.classList.toggle('far', view.z < 0.75); }
 // moving the view leaves the cards and lines alone, so big graphs stay smooth
 function pan() {
   views.set(st.page().id, view); world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
   area.style.backgroundPosition = `${view.x}px ${view.y}px`; area.style.backgroundSize = `${28 * view.z}px ${28 * view.z}px`;
-  world.style.setProperty('--z', view.z);
+  if (saidZ !== clamp(view.z, 0.16, 1)) sizeTitles();
 }
 function place() { pan(); cards.forEach((c) => { c.el.style.left = `${c.x}px`; c.el.style.top = `${c.y}px`; }); placeGroups(); wires(); }
 export function fitLogic() {
@@ -297,7 +326,7 @@ function paintLive(now) {
   }
   frames.forEach((f, id) => { const g = f.el.classList.contains('shut') && members(id); f.el.classList.toggle('next', !!g && g.some((n) => n.id === live.at)); if (g && now && g.some((n) => now.steps.has(n.id))) flash(f.el, [{ outline: '3px solid var(--go)' }, { outline: '3px solid transparent' }], 700); });
   paths.forEach((p, k) => { p.classList.toggle('went', live.on && live.trail.wires.has(k)); if (now?.wires.has(k)) flash(p, [{ strokeWidth: '6px', stroke: 'var(--go)' }, {}], 700); });
-  const at = new Map(graph().vars.map((v) => [v.id, v])); side.querySelectorAll('[data-var]').forEach((s) => { const id = s.dataset.var, v = live.vars[id]; s.textContent = short(v ?? at.get(id)?.value); if (now?.vars.includes(id)) flash(s, [{ color: 'var(--go)' }, {}], 900); });
+  tags.forEach(([t, k]) => saying(t, k)); const at = new Map(graph().vars.map((v) => [v.id, v])); side.querySelectorAll('[data-var]').forEach((s) => { const id = s.dataset.var, v = live.vars[id]; s.textContent = short(v ?? at.get(id)?.value); if (now?.vars.includes(id)) flash(s, [{ color: 'var(--go)' }, {}], 900); });
 }
 // bring a step into view without opening its group
 function goSee(id) { const n = nodeAt(id); if (!n) return; const g = shutIn(n); if (g) return fitTo([frames.get(g.id).box]); const c = cards.get(id), z = Math.max(view.z, 0.8); view = { z, x: area.clientWidth * 0.3 - c.x * z, y: area.clientHeight * 0.3 - c.y * z }; place(); }
@@ -320,11 +349,11 @@ function group() {
 function ungroup() { edit((l) => l.nodes.forEach((n) => { if (sel.has(n.id)) delete n.g; })); }
 function groupMenu(at, id) {
   const g = groups().find((x) => x.id === id), all = members(id).map((n) => n.id); choose(all);
-  menu(at, [[g.shut ? 'Open' : 'Fold up', () => fold(id, !g.shut), { icon: g.shut ? 'maximize-2' : 'minimize-2' }], ['Rename', () => { naming = id; draw(); }, { icon: 'pencil' }], ['Colour', () => tints(at, id), { icon: 'palette' }], ['Duplicate', () => { copy(); paste(); }, { icon: 'copy', key: 'Ctrl D' }], '-', ['Ungroup', ungroup, { icon: 'ungroup', key: 'Ctrl Shift G' }], ['Delete with its steps', remove, { danger: true, icon: 'trash-2', key: 'Del' }]]);
+  menu(at, [g.step ? ['Save the step', () => saveStep(id), { icon: 'package' }] : ['Make one step', () => { choose(all); saveStep(); }, { icon: 'package' }], '-', [g.shut ? 'Open' : 'Fold up', () => fold(id, !g.shut), { icon: g.shut ? 'maximize-2' : 'minimize-2' }], ['Rename', () => { naming = id; draw(); }, { icon: 'pencil' }], ['Colour', () => tints(at, id), { icon: 'palette' }], ['Duplicate', () => { copy(); paste(); }, { icon: 'copy', key: 'Ctrl D' }], '-', ['Ungroup', ungroup, { icon: 'ungroup', key: 'Ctrl Shift G' }], ['Delete with its steps', remove, { danger: true, icon: 'trash-2', key: 'Del' }]]);
 }
 const tints = (at, id) => popover(at, h('div', { class: 'lg-tints' }, Object.entries(TINTS).map(([k, v]) => h('button', { style: { background: v }, title: k, 'aria-label': k, onclick: () => { closePopover(); editGroup(id, (g) => { g.color = k; }); } }))), { width: 'auto' });
 function showGroup(id) { choose(members(id).map((n) => n.id)); const b = frames.get(id)?.box; if (b) fitTo([b]); }
-const lightGroups = () => { const btn = area.querySelector('.lg-gbtn'); if (btn) btn.hidden = !sel.size; frames.forEach((f, id) => { const m = members(id); f.el.classList.toggle('on', m.length > 0 && m.every((n) => sel.has(n.id))); }); };
+const lightGroups = () => { area.querySelectorAll('.lg-gbtn, .lg-obtn').forEach((b) => { b.hidden = !sel.size; }); frames.forEach((f, id) => { const m = members(id); f.el.classList.toggle('on', m.length > 0 && m.every((n) => sel.has(n.id))); }); };
 // what a folded group is joined to outside: one dot for each
 function edges(id) {
   const l = graph(), inn = new Set(members(id).map((n) => n.id)), ins = new Map(), outs = new Map();
@@ -348,13 +377,14 @@ function frame(g, count, e) {
   const name = naming === id ? h('input', { class: 'in', value: g.name, maxlength: 40, 'aria-label': 'Group name', onblur: (ev) => done(ev.target.value), onkeydown: (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') done(ev.target.value); if (ev.key === 'Escape') done(''); } }) : h('strong', {}, g.name);
   const head = h('header', { tabIndex: 0, 'data-group': id, role: 'group', 'aria-label': `Group: ${g.name}`, title: 'Drag to move, double-click to rename', ondblclick: (ev) => { if (ev.target.closest('button')) return; naming = id; draw(); }, onkeydown: (ev) => { if (ev.target !== ev.currentTarget) return; if (ev.key === 'Enter') { ev.preventDefault(); fold(id, !g.shut); } if (ev.key === 'F2') { naming = id; draw(); } },
     onfocus: (ev) => { if (ev.currentTarget.matches(':focus-visible')) choose(members(id).map((n) => n.id)); },
-    onpointerdown: (ev) => { if (ev.button || ev.target.closest('button,input')) return; const all = members(id).map((n) => n.id); choose(ev.shiftKey ? [...sel, ...all] : all); carry(ev); } }, name, h('small', {}, `${count} step${count === 1 ? '' : 's'}`), flip, iconBtn('ellipsis', 'More', (ev) => groupMenu(ev.currentTarget, id), { size: 14 }));
+    onpointerdown: (ev) => { if (ev.button || ev.target.closest('button,input')) return; const all = members(id).map((n) => n.id); choose(ev.shiftKey ? [...sel, ...all] : all); carry(ev); } }, name, h('small', {}, `${count} step${count === 1 ? '' : 's'}`), g.step ? h('button', { class: 'lg-save', title: 'Fold these back into one step, and change it everywhere it’s used', onclick: () => saveStep(id) }, 'Save step') : null, flip, iconBtn('ellipsis', 'More', (ev) => groupMenu(ev.currentTarget, id), { size: 14 }));
   const row = (dir) => ([k, [kind, label]]) => h('div', { class: `lg-edge to-${dir}` }, h('span', { class: `lg-pt p${dir} ${kind} on`, 'data-dot': k }), h('span', { class: 'clip' }, label));
   return h('div', { class: `lg-group ${g.shut ? 'shut' : ''}`, style: tint(g), 'data-gid': id }, head, e ? h('div', { class: 'lg-edges' }, h('div', {}, e.ins.map(row('in'))), h('div', {}, e.outs.map(row('out')))) : null);
 }
 const PAD = 22;
 const around = (l) => { const x = Math.min(...l.map((c) => c.x)), y = Math.min(...l.map((c) => c.y)); return { x: x - PAD, y: y - PAD, w: Math.max(...l.map((c) => c.x + c.el.offsetWidth)) - x + PAD * 2, h: Math.max(...l.map((c) => c.y + c.el.offsetHeight)) - y + PAD * 2 }; };
 function placeGroups() {
+  sizeTitles();
   const l = graph();
   for (const g of groups()) {
     const f = frames.get(g.id); if (!f) continue;
@@ -382,18 +412,21 @@ const groupUnder = (x, y) => groups().find((g) => { const b = !g.shut && frames.
 const spot = (id, k, dir) => { const n = nodeAt(id), f = n && shutIn(n), p = f ? frames.get(f.id)?.el.querySelector(`.p${dir}[data-dot="${id} ${k}"]`) : cards.get(id)?.el.querySelector(`.lg-pt.p${dir}[data-port="${k}"]`); if (!p) return null; const a = p.getBoundingClientRect(); return toWorld(a.left + a.width / 2, a.top + a.height / 2); };
 const curve = ([x1, y1], [x2, y2]) => { const b = Math.max(36, Math.min(160, Math.abs(x2 - x1) * 0.5 + (x2 < x1 ? 40 : 0))); return `M${x1} ${y1} C${x1 + b} ${y1} ${x2 - b} ${y2} ${x2} ${y2}`; };
 function wires(extra) {
-  const home = new Map(graph().nodes.map((n) => [n.id, shutIn(n)?.id])), turns = forks(); paths.clear();
+  const home = new Map(graph().nodes.map((n) => [n.id, shutIn(n)?.id])), turns = forks(); paths.clear(); tags.clear();
   lines.replaceChildren(...graph().wires.flatMap((w, i) => {
     if (home.get(w.from) && home.get(w.from) === home.get(w.to)) return [];
     const a = spot(w.from, w.port, 'out'), b = spot(w.to, w.into, 'in'); if (!a || !b) return [];
     const d = curve(a, b), on = wire === i, kind = w.into === 'in' ? 'flow' : 'val', lit = sel.has(w.from) || sel.has(w.to);
     const hit = document.createElementNS(SVG, 'path'), p = document.createElementNS(SVG, 'path'); hit.setAttribute('d', d); hit.setAttribute('class', 'hit'); p.setAttribute('d', d); p.setAttribute('class', `${kind} ${on ? 'on' : ''} ${lit ? 'lit' : ''}`);
     hit.addEventListener('pointerdown', (e) => { if (e.button) return; e.stopPropagation(); e.preventDefault(); document.activeElement?.blur?.(); choose([]); wire = i; wires(); });
-    const key = `${w.from} ${w.port} ${w.to} ${w.into}`; paths.set(key, p); if (live.on && live.trail.wires.has(key)) p.classList.add('went'); const nth = turns.get(i); return nth ? [p, hit, turnMark(i, nth, a, b)] : [p, hit];
+    const key = `${w.from} ${w.port} ${w.to} ${w.into}`; paths.set(key, p); if (live.on && live.trail.wires.has(key)) p.classList.add('went'); if (kind === 'val') return [p, hit, tag(key, w.from, w.port, a, b)]; const nth = turns.get(i); return nth ? [p, hit, turnMark(i, nth, a, b)] : [p, hit];
   }));
   if (extra) { const p = document.createElementNS(SVG, 'path'); p.setAttribute('d', extra); p.setAttribute('class', 'loose'); lines.append(p); }
 }
-const paths = new Map();
+const paths = new Map(), tags = new Map();
+// what's travelling along a line, while the page runs
+function tag(key, from, port, [x1, y1], [x2, y2]) { const t = document.createElementNS(SVG, 'text'); t.setAttribute('class', 'now'); t.setAttribute('x', (x1 + x2) / 2); t.setAttribute('y', (y1 + y2) / 2 - 7); tags.set(key, [t, `${from} ${port}`]); saying(t, `${from} ${port}`); return t; }
+const saying = (t, k) => { const v = live.on ? live.vals[k] : undefined; t.textContent = v === undefined ? '' : v === '' ? 'empty' : short(v); };
 // a dot that leads to several steps runs them one after another, so each line says when its turn is
 function forks() { const by = new Map(), out = new Map(), l = graph(); inOrder([...l.wires], l).forEach((w) => { if (w.into !== 'in') return; const k = `${w.from} ${w.port}`; by.set(k, [...(by.get(k) || []), l.wires.indexOf(w)]); }); for (const all of by.values()) if (all.length > 1) all.forEach((i, n) => out.set(i, [n + 1, all])); return out; }
 const NTH = ['', '1st', '2nd', '3rd'], nthOf = (n) => NTH[n] || `${n}th`;
@@ -439,9 +472,46 @@ function join(id, k, dir, kind) {
   joining = joining?.id === id && joining.k === k ? null : { id, k, dir, kind }; if (joining) { cards.get(id).el.querySelector(`.lg-pt.p${dir}[data-port="${k}"]`).classList.add('aim'); toast('Now click the dot to connect it to.'); }
 }
 
+// ---- steps made out of other steps
+const filled = (id) => { const s = own().find((x) => x.id === id), sh = shapeOf(s); return { shape: sh, ...Object.fromEntries(sh.f.map((f) => [f.k, f.d])) }; };
+const codable = (id) => { const n = nodeAt(id); return sel.size === 1 && n && canCode(n) ? [['Turn into code', () => intoCode(id), { icon: 'braces' }]] : []; };
+async function intoCode(id) {
+  const c = asCode(nodeAt(id)), r = c && await readCode(c.code), n = nodeAt(id); if (!n || !r || r.err) return; const { err, ...s } = r, p = { code: c.code, shape: s }; for (const [k, to] of Object.entries(c.ins)) p[`in_${to}`] = n.p[k] ?? '';
+  edit((l) => { const x = l.nodes.find((q) => q.id === id); x.t = 'code'; x.p = p; l.wires = l.wires.flatMap((w) => { let y = w; if (w.to === id && w.into !== 'in') { if (!c.ins[w.into]) return []; y = { ...y, into: `in_${c.ins[w.into]}` }; } if (w.from === id) { if (w.into === 'in') y = { ...y, port: c.outs[w.port] || w.port }; else { if (!(w.port in c.gives)) return []; y = { ...y, port: `v_${c.gives[w.port]}` }; } } return [y]; }); });
+  draw(); openStep(id); toast('It does the same as before. Change the code any way you like.', ['Undo', () => { writing.delete(id); st.doUndo(); }]);
+}
+function openOwn(id) {
+  const n = nodeAt(id), s = own().find((x) => x.id === n?.p.step); if (!s) return toast('What’s inside this step is gone.'); let made;
+  edit((l) => { const x = l.nodes.find((q) => q.id === id), g = uid(), { x: x0 } = x, inn = unpack(l, x, s, uid), by = Math.max(0, Math.max(...inn.map((q) => q.x)) - x0 + 40); made = inn.map((q) => { q.g = g; return q.id; }); l.nodes.forEach((q) => { if (q.g !== g && q.x > x0 + 40) q.x += by; }); (l.groups ||= []).push({ id: g, name: s.name, color: 'purple', step: s.id, by }); });
+  draw(); choose(made); showGroup(nodeAt(made[0]).g); toast('Change what’s inside, then choose Save step.');
+}
+function ownMenu(at, id) {
+  const s = own().find((x) => x.id === id), n = usesOf(state.project, id);
+  menu(at, [['Rename', () => { const i = h('input', { class: 'in', value: s.name, maxlength: 40 }); dialog('Rename step', h('label', { class: 'field' }, 'Name', i), [['Cancel', () => {}], ['Rename', () => { const v = i.value.trim(); if (v) edit(() => { const x = own().find((q) => q.id === id); x.name = v; refresh(state.project, x); }); }, 'primary']]); }, { icon: 'pencil' }],
+    ['Delete', () => (n ? toast(`It’s used in ${n} place${n === 1 ? '' : 's'}. Take it out of there first.`) : (edit(() => { state.project.steps = own().filter((x) => x.id !== id); if (!state.project.steps.length) delete state.project.steps; }), toast(`${s.name} is gone.`, ['Undo', st.doUndo]))), { icon: 'trash-2', danger: true }]]);
+}
+// from a group that was opened up, or from what's chosen
+function saveStep(gid) {
+  const g = gid && groups().find((x) => x.id === gid), was = g && own().find((s) => s.id === g.step), ids = g ? members(gid).map((n) => n.id) : [...sel]; if (!ids.length) return;
+  const d = draft(graph(), ids, (id) => M.find(st.root(), id)?.name, was); if (!d.nodes.length) return;
+  if (d.entries.length > 1) return toast('Lines come into more than one of these steps. Choose steps that all start from the same one.');
+  if (d.nodes.some((n) => n.t === 'code' && n.p.err)) return toast('Fix the mistake in the code first.');
+  if (was && d.nodes.some((n) => n.t === 'own' && within(own(), n.p.step).has(was.id))) return toast('A step can’t have itself inside it.');
+  const name = h('input', { class: 'in', value: was?.name || (d.nodes[0].g && groups().find((x) => x.id === d.nodes[0].g)?.name !== 'Group' && groups().find((x) => x.id === d.nodes[0].g)?.name) || '', placeholder: 'Add points', maxlength: 40 });
+  const line = (x, note) => { const r = h('div', { class: 'own-row' }, x.must ? h('span', { class: 'own-on', title: 'Always needed' }, icon('check', 14)) : h('input', { type: 'checkbox', checked: x.on, 'aria-label': `Use ${x.l}`, onchange: (e) => { x.on = e.target.checked; } }), h('input', { class: 'in', value: x.l, 'aria-label': 'Name', onchange: (e) => { x.l = e.target.value.trim() || x.l; e.target.value = x.l; } }), h('small', { class: 'clip', title: note }, note)); return r; };
+  const what = (i) => (i.t === 'el' ? 'An element' : i.t === 'var' ? (i.kind ? 'One of your tables' : 'One of your values') : i.from ? 'Comes from another step' : i.put === '' || i.put === undefined ? 'Empty now' : `Now ${short(i.put)}`), more = d.ins.filter((i) => !i.on), sure = d.ins.filter((i) => i.on), back = d.gives.filter((x) => x.on), spare = d.gives.filter((x) => !x.on);
+  const part = (title, list, rest, say, restSay) => (list.length || rest.length ? [h('h3', {}, title), list.length ? h('div', { class: 'own-list' }, list.map((x) => line(x, say(x)))) : null, rest.length ? h('details', { open: !list.length && rest.length < 4 }, h('summary', {}, restSay), h('div', { class: 'own-list' }, rest.map((x) => line(x, say(x))))) : null] : null);
+  const save = () => {
+    const words = name.value.trim(); if (!words) { name.focus(); return false; } const id = was?.id || uid(), made = uid(); let lost = 0;
+    edit((l) => { const def = finish(d, id, words); if (was) state.project.steps[state.project.steps.findIndex((s) => s.id === id)] = def; else (state.project.steps ||= []).push(def); const c = collapse(l, d, def, made); if (g?.by) l.nodes.forEach((q) => { if (q !== c && q.x > c.x + 40 + g.by) q.x -= g.by; }); lost = refresh(state.project, def); });
+    draw(); choose([made]); const n = usesOf(state.project, id); toast(lost ? `Saved. ${lost} line${lost > 1 ? 's' : ''} came off, because what ${lost > 1 ? 'they were' : 'it was'} joined to is gone.` : was && n > 1 ? `Saved. All ${n} uses of it have changed.` : was ? 'Saved.' : 'Saved. Find it on the left under Your own.', ['Undo', st.doUndo]);
+  };
+  dialog(was ? `Save ${was.name}` : 'Make one step', h('div', { class: 'own-box' }, h('label', { class: 'field' }, 'Name', name), part('What can be different each time', sure, more, what, 'Let more be changed'), part('What it gives back', back, spare, (x) => `From ${x.of}`, 'Give more back')), [['Cancel', () => {}], ['Save', save, 'primary']], { width: 460 });
+}
+
 // ---- adding
 function add(t, x, y, link, from) {
-  untip(); const n = { id: uid(), t, x: 0, y: 0, p: from ? { code: from.code, shape: clone(from.shape) } : t === 'code' ? { code: '' } : defaults(t) }, d = shape(n), l = graph(), r = area.getBoundingClientRect();
+  untip(); const n = { id: uid(), t, x: 0, y: 0, p: t === 'own' ? { step: from.step, ...filled(from.step) } : from ? { code: from.code, shape: clone(from.shape) } : t === 'code' ? { code: '' } : defaults(t) }, d = shape(n), l = graph(), r = area.getBoundingClientRect();
   if (x === undefined) { [x, y] = toWorld(r.left + r.width / 2 - 110, r.top + r.height / 3); while (l.nodes.some((q) => Math.abs(q.x - x) < 24 && Math.abs(q.y - y) < 24)) { x += 28; y += 28; } }
   n.x = Math.round(x); n.y = Math.round(y);
   const first = d.f.find((f) => f.t === 'el' && !f.ph); if (first && state.sel.length === 1 && M.find(st.root(), state.sel[0])) n.p[first.k] = state.sel[0];
@@ -450,10 +520,10 @@ function add(t, x, y, link, from) {
   edit((g) => { g.nodes.push(n); if (link) { const w = link.dir === 'out' ? { from: link.id, port: link.k, to: n.id, into: link.kind === 'flow' ? 'in' : visible(n).find((f) => f.t === 'val')?.k } : { from: n.id, port: (link.kind === 'flow' ? d.out : d.gives)[0]?.[0], to: link.id, into: link.k }; if (w.into && w.port) { if (w.into !== 'in') g.wires = g.wires.filter((q) => q.to !== w.to || q.into !== w.into); g.wires.push(w); } } });
   requestAnimationFrame(() => requestAnimationFrame(() => { if (cards.has(n.id)) { choose([n.id]); if (t === 'code' && !from) openStep(n.id); } }));
 }
-const suits = (d, l) => !l || (d.g === 'own' && !d.f.length ? l.kind === 'flow' : l.dir === 'out' ? (l.kind === 'flow' ? d.takes : d.f.some((f) => f.t === 'val')) : l.kind === 'flow' ? d.out.length > 0 : d.gives.length > 0);
+const suits = (d, l) => !l || (d.g === 'own' && !d.own && !d.f.length ? l.kind === 'flow' : l.dir === 'out' ? (l.kind === 'flow' ? d.takes : d.f.some((f) => f.t === 'val')) : l.kind === 'flow' ? d.out.length > 0 : d.gives.length > 0);
 function addMenu(cx, cy, link) {
   const [x, y] = toWorld(cx, cy), list = h('div', { class: 'scrolly lg-list' });
-  const fill = (q = '') => list.replaceChildren(...GROUPS.flatMap(([g]) => Object.entries(NODES).filter(([, d]) => d.g === g && suits(d, link) && d.l.toLowerCase().includes(q))).map(([t, d]) => h('button', { class: `lg-tile is-${d.g}`, ...hints(d), onclick: () => { closePopover(); untip(); add(t, link?.dir === 'in' ? x - 240 : x, y - 20, link); } }, icon(d.i, 15), h('span', {}, d.l))));
+  const fill = (q = '') => list.replaceChildren(...own().map((s) => ['own', ownShape(s), { step: s.id }]).filter(([, d]) => suits(d, link) && d.l.toLowerCase().includes(q)).concat(GROUPS.flatMap(([g]) => Object.entries(NODES).filter(([, d]) => d.g === g && !d.hide && suits(d, link) && d.l.toLowerCase().includes(q)))).map(([t, d, p]) => h('button', { class: `lg-tile is-${d.g}`, ...hints(d), onclick: () => { closePopover(); untip(); add(t, link?.dir === 'in' ? x - 240 : x, y - 20, link, p); } }, icon(d.i, 15), h('span', {}, d.l))));
   fill(); popover({ x: cx, y: cy }, [h('input', { class: 'in', placeholder: 'Search steps', oninput: (e) => fill(e.target.value.trim().toLowerCase()), onkeydown: (e) => { if (e.key === 'Enter') list.querySelector('button')?.click(); } }), list], { width: 230, onclose: () => { untip(); if (open) wires(); } }).querySelector('input').focus();
 }
 const starters = (e) => menu(e.currentTarget, [EVERYDAY, STARTERS].flatMap((l, i) => [...(i ? ['-'] : []), ...l.map((s) => [s.name, () => useStarter(s), { icon: s.icon }])]));
@@ -482,8 +552,8 @@ function merge(l, from, ids = {}, below, dx = 0, dy = 0) {
   const gid = {}; (g.groups || []).forEach((x) => { gid[x.id] = uid(); (l.groups ||= []).push({ ...x, id: gid[x.id] }); }); g.nodes.forEach((n) => setGroup(n, gid[n.g] || (l.groups?.some((x) => x.id === n.g) ? n.g : '')));
   l.nodes.push(...g.nodes); l.wires.push(...g.wires.map((w) => ({ ...w, from: nid[w.from], to: nid[w.to] }))); return g.nodes.map((n) => n.id);
 }
-function copy() { const l = graph(); if (!sel.size) return; const nodes = l.nodes.filter((n) => sel.has(n.id)), t = JSON.stringify(nodes).toLowerCase(); clip = clone({ nodes, groups: groups().filter((g) => members(g.id).every((n) => sel.has(n.id))), wires: inOrder([...l.wires], l).filter((w) => sel.has(w.from) && sel.has(w.to)), vars: l.vars.filter((v) => t.includes(v.id.toLowerCase()) || uses(t, v.name)) }); clip.times = 0; }
-function paste() { if (!clip) return; let ids; const k = 30 * ++clip.times; edit((l) => { ids = merge(l, clip, {}, false, k, k); }); draw(); choose(ids); }
+function copy() { const l = graph(); if (!sel.size) return; const nodes = l.nodes.filter((n) => sel.has(n.id)), t = JSON.stringify(nodes).toLowerCase(); clip = clone({ nodes, groups: groups().filter((g) => members(g.id).every((n) => sel.has(n.id))), wires: inOrder([...l.wires], l).filter((w) => sel.has(w.from) && sel.has(w.to)), vars: l.vars.filter((v) => t.includes(v.id.toLowerCase()) || uses(t, v.name)) }); clip.steps = clone(own().filter((s) => nodes.some((n) => n.t === 'own' && within(own(), n.p.step).has(s.id)))); clip.times = 0; }
+function paste() { if (!clip) return; let ids; const k = 30 * ++clip.times; edit((l) => { clip.steps?.forEach((s) => { if (!own().some((x) => x.id === s.id)) (state.project.steps ||= []).push(clone(s)); }); ids = merge(l, clip, {}, false, k, k); }); draw(); choose(ids); }
 function unplug() { edit((l) => { l.wires = l.wires.filter((w) => !sel.has(w.from) && !sel.has(w.to)); }); }
 function remove() { if (wire !== null) { const i = wire; wire = null; return edit((l) => { l.wires.splice(i, 1); }); } if (sel.size) edit((l) => { l.nodes = l.nodes.filter((n) => !sel.has(n.id)); l.wires = l.wires.filter((w) => !sel.has(w.from) && !sel.has(w.to)); }); }
 export function logicKey(k, c, shift) {

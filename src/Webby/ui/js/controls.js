@@ -1,4 +1,5 @@
 import { h, icon, clamp, round, drag, parseUnit } from './util.js';
+import { nowKeys } from './keys.js';
 import { state } from './store.js';
 import * as st from './store.js';
 import { fontStack } from './generate.js';
@@ -22,7 +23,7 @@ export function popover(anchor, content, { width, onclose, side } = {}) {
 export const popoverOpen = () => !!open;
 // items: [label, fn, { icon, key, danger, off, on }] or '-'
 export function menu(anchor, items) {
-  popover(anchor, h('div', { class: 'menu', role: 'menu' }, items.filter(Boolean).map((i) => (i === '-' ? h('hr') : h('button', { role: 'menuitem', class: i[2]?.danger ? 'danger' : '', disabled: i[2]?.off, onclick: () => { closePopover(); i[1](); } }, i[2]?.icon ? icon(i[2].icon, 15) : h('span', { class: 'ico' }, i[2]?.on ? icon('check', 15) : ''), h('span', {}, i[0]), i[2]?.key ? h('kbd', {}, i[2].key) : null)))));
+  popover(anchor, h('div', { class: 'menu', role: 'menu' }, items.filter(Boolean).map((i) => (i === '-' ? h('hr') : h('button', { role: 'menuitem', class: i[2]?.danger ? 'danger' : '', disabled: i[2]?.off, onclick: () => { closePopover(); i[1](); } }, i[2]?.icon ? icon(i[2].icon, 15) : h('span', { class: 'ico' }, i[2]?.on ? icon('check', 15) : ''), h('span', {}, i[0]), nowKeys(i[2]?.key) ? h('kbd', {}, nowKeys(i[2].key)) : null)))));
 }
 export function dialog(title, body, actions = [], { width = 440, onclose, stay } = {}) {
   const prev = document.activeElement;
@@ -156,3 +157,5 @@ export function fontPicker({ value, ph, set, themeOptions = true, fonts }) {
   } }, h('span', { class: value ? '' : 'dimtext' }, label(value) || label(ph) || 'Inherited'), icon('chevron-down', 14));
   return btn;
 }
+// like replaceChildren, but takes lists and skips what's empty
+export const fill = (el, ...kids) => el.replaceChildren(...kids.flat(9).filter((k) => k !== null && k !== undefined && k !== false && k !== ''));

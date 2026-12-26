@@ -34,6 +34,7 @@ const refs = (rest, map) => {
 };
 const sorted = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
 
+// for comparing: it still points into the project, so clone it before keeping it
 function freeze(top, shared) {
   nameAll(top);
   const keys = new Map(), old = new Map(), out = new Map();
@@ -41,11 +42,11 @@ function freeze(top, shared) {
   if (shared) walkFrozen(shared, (f) => old.set(f.k, f));
   let result;
   each(top, (n, k, inner) => {
-    const { id, cls, children, cid, locked, own, ...rest } = n, f = clone(rest);
-    if (!k) { delete f.comp; if (floats(n)) FLOAT.forEach((p) => delete f.styles.desktop[p]); }
+    const { id, cls, children, cid, locked, own, ...rest } = n, f = rest;
+    if (!k) { delete f.comp; if (floats(n)) { f.styles = { ...f.styles, desktop: { ...f.styles.desktop } }; FLOAT.forEach((p) => delete f.styles.desktop[p]); } }
     if (own) {
       if (inner) f.own = true;
-      else { const was = old.get(k); if (was) OWN.forEach((p) => { if (p in was.n) f[p] = clone(was.n[p]); else delete f[p]; }); }
+      else { const was = old.get(k); if (was) OWN.forEach((p) => { if (p in was.n) f[p] = was.n[p]; else delete f[p]; }); }
     }
     refs(f, (id2) => (keys.has(id2) ? `cid:${keys.get(id2)}` : null));
     const node = { k, n: sorted(f), _cls: cls, ...(children ? { c: [] } : {}) };
@@ -109,17 +110,18 @@ export function sync(pr, pageId) {
   if (!pr.components?.length) { pr.pages.forEach((p) => walk(p.root, (n) => { if (n.comp) unlinkNode(n); })); return; }
   tidy(pr);
   for (let round = 0; round < 8; round++) {
-    let moved = false;
+    let moved = false, all = copies(pr);
     for (const def of pr.components) {
-      const list = copies(pr).get(def.id);
+      const list = all.get(def.id);
       if (!list.length) continue;
       const now = same(def.node), diff = list.map((x) => ({ ...x, f: freeze(x.node, def.node) })).filter((x) => same(x.f) !== now);
       if (!diff.length) continue;
       moved = true;
       const from = diff.find((x) => x.page.id === pageId) || diff[0];
-      def.node = from.f;
+      def.node = clone(from.f);
       const next = same(def.node), used = classNames(pr);
       list.forEach((x) => { if (x.node !== from.node && same(freeze(x.node, def.node)) !== next) thaw(def, x.node, used); });
+      all = copies(pr); // changing one can add or remove others inside it
     }
     if (!moved) return;
   }

@@ -29,7 +29,9 @@ export async function historyDialog() {
   };
   const keep = h('button', { class: 'btn small', onclick: async () => { await st.saveNow(); const id = await call('history.keep', { json: JSON.stringify(state.project, null, 1) }); list = await call('history.list'); renaming = id; draw(); renaming = null; side.querySelector('input')?.focus(); } }, icon('plus', 14), 'Keep this version');
   draw(); show();
-  dialog('Versions', h('div', { class: 'vh-grid' }, h('div', { class: 'vh-side' }, keep, side), h('div', { class: 'vh-main' }, about, h('div', { class: 'vh-shot' }, frame))), [['Close', () => {}], ['Go back to this version', async () => {
+  // the picture of the page is always as wide as the space for it
+  const shot = h('div', { class: 'vh-shot' }, frame); new ResizeObserver(([e]) => { const k = e.contentRect.width / 1440; if (k) Object.assign(frame.style, { transform: `scale(${k})`, marginBottom: `${-4200 * (1 - k)}px` }); }).observe(shot);
+  dialog('Versions', h('div', { class: 'vh-grid' }, h('div', { class: 'vh-side' }, keep, side), h('div', { class: 'vh-main' }, about, shot)), [['Close', () => {}], ['Go back to this version', async () => {
     if (!project) { toast('Pick a version first.'); return false; }
     await restore(project);
   }, 'primary']], { width: 960 });

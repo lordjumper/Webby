@@ -1,13 +1,13 @@
 // node tools/test/tabs.mjs [temp folder]   several projects open at once
 import { launch, clean, sleep } from './driver.mjs';
-import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 const T = resolve(process.argv[2] || join(tmpdir(), 'webby-tabs')), J = JSON.stringify;
 clean(T); mkdirSync(T, { recursive: true });
 let good = 0, bad = 0;
 const ok = (name, cond, got) => { cond ? good++ : bad++; console.log(`${cond ? 'ok  ' : 'FAIL'} ${name}${cond || got === undefined ? '' : `  -> ${J(got)?.slice(0, 600)}`}`); };
-process.env.WEBBY_PROJECTS_DIR = join(T, 'projects'); const at = (n) => join(T, 'projects', n), disk = (n) => readFileSync(join(at(n), 'site.webby'), 'utf8');
+process.env.WEBBY_PROJECTS_DIR = join(T, 'projects'); const at = (n) => join(T, 'projects', n), disk = (n) => readFileSync(join(at(n), readdirSync(at(n)).find((f) => /.\.webby$/.test(f))), 'utf8');
 let a = await launch(T, { port: 9395, exe: process.env.WEBBY_EXE });
 const click = async (t, scope) => { let p; for (let i = 0; i < 25 && !p; i++) { p = await a.byText(t, scope); if (!p) await sleep(120); } if (!p) throw new Error(`No button ${t}`); await a.click(...p); await sleep(350); };
 const names = () => a.ev(`return [...document.querySelectorAll('.ptab')].map(x=>x.querySelector('button').textContent+(x.classList.contains('on')?'*':'')).join()`), wait = async (c) => { for (let i = 0; i < 40; i++) { if (await a.ev(c)) return true; await sleep(120); } return false; };
@@ -28,7 +28,7 @@ try {
   await a.ev(`st.commit(()=>{state.project.lang='beta-late'});document.querySelector('.ptab button').click();return 1`); await wait(`return state.project.name==='Alpha'`); await sleep(400);
   ok('unsaved work is saved to its own project', J(JSON.parse(disk('Beta')).lang) === '"beta-late"' && !disk('Alpha').includes('beta-late') && disk('Alpha').includes('Alpha words'));
   await a.ev(`st.commit(()=>{state.project.lang='alpha-late'});const p=st.saveNow();host.call('project.open',{path:${J(at('Beta'))}});await p;await host.call('project.open',{path:${J(at('Alpha'))}});return 1`); ok('a slow save can’t land in another project', disk('Alpha').includes('alpha-late') && !disk('Beta').includes('alpha-late'));
-  const no = async (c) => { try { await a.ev(c); return false; } catch { return true; } }; mkdirSync(join(T, 'elsewhere')); ok('saving anywhere else is refused', await no(`await host.call('project.save',{json:'{}',path:${J(join(T, 'elsewhere'))}})`) && !existsSync(join(T, 'elsewhere', 'site.webby'))); ok('so is copying files from anywhere else', await no(`await host.call('assets.bring',{from:'C:/Windows',files:['win.ini']})`));
+  const no = async (c) => { try { await a.ev(c); return false; } catch { return true; } }; mkdirSync(join(T, 'elsewhere')); ok('saving anywhere else is refused', await no(`await host.call('project.save',{json:'{}',path:${J(join(T, 'elsewhere'))}})`) && !readdirSync(join(T, 'elsewhere')).some((f) => /.\.webby$/.test(f))); ok('so is copying files from anywhere else', await no(`await host.call('assets.bring',{from:'C:/Windows',files:['win.ini']})`));
 
   await a.ev(`st.commit(()=>{st.page().css='.big{letter-spacing:3px}';const n=st.root().children.at(-1);(function f(x){if(x.name==='Pic')x.classes=['big'];(x.children||[]).forEach(f)})(st.root())});let id;M.walk(st.root(),n=>{if(n.name==='Pic')id=n.id});st.select(id);st.copy();return 1`);
   await click('Beta', '.ptab button'); await a.ev(`st.select([]);document.querySelector('#stage').focus?.();return 1`); await a.key('v', 'KeyV', 86, 2); await sleep(600);

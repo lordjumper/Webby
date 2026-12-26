@@ -76,7 +76,7 @@ const suites = {
     ok('dragging a layer moves it to another parent', await a.ev(`st.root().children[0].children.at(-1).name`) === 'Shape');
     for (const n of ['Pages', 'Files', 'Theme', 'Insert']) { await a.click(...await a.at(`#rail button[title=${n}]`)); await a.shot(`panel-${n}.png`); }
     await a.ev(`st.commit(()=>M.newPage(state.project,'About'));st.goPage(state.project.pages[1].id)`); await add('b-hero-split'); await a.sleep(300); await a.ev(`st.saveNow()`);
-    const saved = JSON.parse(readFileSync(join(T, 'projects/blank/site.webby'), 'utf8')); ok('project saves to disk', saved.pages.length === 2 && saved.pages[1].root.children.length === 1);
+    const saved = JSON.parse(readFileSync(join(T, 'projects/blank/Blank.webby'), 'utf8')); ok('project saves to disk', saved.pages.length === 2 && saved.pages[1].root.children.length === 1);
     await a.ev(`const r=await host.call('project.open',{path:state.path});st.load(r)`); ok('project reopens the same', await a.ev(`state.project.pages.length`) === 2);
     for (const tab of ['Design', 'Motion', 'Settings']) { await a.ev(`st.goPage(state.project.pages[1].id);st.select(st.root().children[0].children[1].id)`); await a.click(...await a.byText(tab, '#right .tabs button')); await a.sleep(400); await a.shot(`tab-${tab}.png`); }
     const kinds = await a.ev(`const E=await import('./js/elements.js'),I=await import('./js/inspector.js');const bad=[];for(const k of [...E.ELEMENTS.flatMap(g=>g.items.map(i=>i[0])),...E.BLOCKS.map(b=>b[0])]){try{st.select([]);const n=st.insertSmart(E.make(k));await new Promise(r=>setTimeout(r,12));for(const t of ['design','motion','settings']){st.select(n.id);I.showTab(t);}for(const c of n.children||[]){st.select(c.id);I.showTab('settings');}st.select(n.id);st.remove();}catch(e){bad.push(k+': '+e.message)}}return bad`);
@@ -84,7 +84,7 @@ const suites = {
     await a.ev(`host.call('app.theme',{theme:'light'});document.documentElement.dataset.theme='light';`); await a.sleep(200); await a.shot('light.png');
     await a.ev(`st.commit(()=>{state.project.lang='xx-test'});return 1`); try { execFileSync('taskkill', ['/PID', String(a.app.pid)]); } catch { }
     for (let i = 0; i < 24 && a.app.exitCode === null; i++) await sleep(250);
-    ok('closing the window saves first', a.app.exitCode !== null && JSON.parse(readFileSync(join(T, 'projects/blank/site.webby'), 'utf8')).lang === 'xx-test', a.app.exitCode);
+    ok('closing the window saves first', a.app.exitCode !== null && JSON.parse(readFileSync(join(T, 'projects/blank/Blank.webby'), 'utf8')).lang === 'xx-test', a.app.exitCode);
   },
 
   async pages() {

@@ -1,5 +1,5 @@
 ; iscc installer\webby.iss
-#define Version GetVersionNumbersString("..\dist\Webby\Webby.exe")
+#define Version GetStringFileInfo("..\dist\Webby\Webby.exe", "ProductVersion")
 [Setup]
 AppId={{6E0B7C1E-5B0E-4B6B-9C1B-2F6B8D2A7E41}
 AppName=Webby
@@ -8,6 +8,8 @@ AppPublisher=Webby
 VersionInfoCompany=Webby
 VersionInfoDescription=Webby Setup
 VersionInfoVersion={#Version}
+VersionInfoTextVersion={#Version}
+VersionInfoProductTextVersion={#Version}
 DefaultDirName={autopf}\Webby
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes

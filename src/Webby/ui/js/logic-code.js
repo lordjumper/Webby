@@ -38,9 +38,9 @@ export async function readCode(code) {
     while (e?.name === 'ParenthesizedExpression') e = kids(e)[1];
     if (e?.name === 'ConditionalExpression') { const k = kids(e); values(k[2]); values(k[4]); return; }
     if (e?.name === 'CallExpression' && text(e.firstChild) === 'go') {
-      const args = kids(e.getChild('ArgList')).filter((x) => !/^[(),]$/.test(x.name)), label = args[0]?.name === 'String' ? plain(text(args[0])) : null;
-      if (!label) throw Object.assign(new Error('write the way out in quotes, such as go(\'Found\').'), { at: e.from });
-      outs.set(portKey('go', label), label); if (args[1]) keep(args[1]); return;
+      const args = kids(e.getChild('ArgList')).filter((x) => !/^[(),]$/.test(x.name)), words = (x) => (x?.name === 'String' ? [plain(text(x))] : x?.name === 'ParenthesizedExpression' ? words(kids(x)[1]) : x?.name === 'ConditionalExpression' ? [words(kids(x)[2]), words(kids(x)[4])].flat() : [null]), labels = words(args[0]);
+      if (!labels.every(Boolean)) throw Object.assign(new Error('write the way out in quotes, such as go(\'Found\').'), { at: e.from });
+      labels.forEach((l) => outs.set(portKey('go', l), l)); if (args[1]) keep(args[1]); return;
     }
     next = true; if (e) keep(e);
   };

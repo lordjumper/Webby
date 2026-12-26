@@ -1,0 +1,24 @@
+// Writes an everyday step out as code, so it can be taken further. It does the same job as the step it came from
+const num = 'const number = (v) => Number(v) || 0;', same = "const same = (a, b) => (String(a).trim() && String(b).trim() && !isNaN(a) && !isNaN(b) ? Number(a) === Number(b) : String(a).trim().toLowerCase() === String(b).trim().toLowerCase());";
+const fn = (name, ins, body, help = []) => `${name.startsWith('async ') ? 'async ' : ''}function ${name.replace('async ', '')}(${ins}) {\n${[...help, ...body].map((l) => `  ${l}`).join('\n')}\n}\n`;
+const V = { out: '' }, YN = { yes: 'go_yes', no: 'go_no' }, one = (code, ins, gives = {}, outs = {}) => ({ code, ins, gives, outs });
+const MATH = { add: 'a + b', sub: 'a - b', mul: 'a * b', div: 'b ? a / b : 0', mod: 'b ? ((a % b) + b) % b : 0', pow: 'a ** b', min: 'Math.min(a, b)', max: 'Math.max(a, b)', round: 'Math.round(a)', down: 'Math.floor(a)', up: 'Math.ceil(a)', pct: '(a * b) / 100', abs: 'Math.abs(a)', sqrt: 'a > 0 ? Math.sqrt(a) : 0' }, ONE = ['round', 'down', 'up', 'abs', 'sqrt'];
+const TEST = { is: 'same(a, b)', not: '!same(a, b)', more: 'number(a) > number(b)', less: 'number(a) < number(b)', least: 'number(a) >= number(b)', most: 'number(a) <= number(b)', has: 'String(a).toLowerCase().includes(String(b).trim().toLowerCase())', starts: 'String(a).trim().toLowerCase().startsWith(String(b).trim().toLowerCase())', ends: 'String(a).trim().toLowerCase().endsWith(String(b).trim().toLowerCase())', empty: 'String(a).trim() === ""', full: 'String(a).trim() !== ""' };
+const WORD = { upper: 'text.toUpperCase()', lower: 'text.toLowerCase()', trim: 'text.trim()', length: '[...text].length', reverse: "[...text].reverse().join('')" };
+const test = (p) => { const op = p.op || 'is', t = TEST[op]; return t && { t: t.replaceAll('""', "''"), one: ['empty', 'full'].includes(op), help: t.includes('same(') ? [same] : t.includes('number(') ? [num] : [] }; };
+const CODE = {
+  math: (p) => { const op = p.op || 'add', solo = ONE.includes(op); return MATH[op] && one(fn('maths', solo ? 'a = 0' : 'a = 0, b = 0', solo ? ['a = Number(a) || 0;', `return ${MATH[op]};`] : ['a = Number(a) || 0;', 'b = Number(b) || 0;', `return ${MATH[op]};`]), solo ? { a: 'a' } : { a: 'a', b: 'b' }, V); },
+  test: (p) => { const t = test(p); return t && one(fn('compare', t.one ? "a = ''" : "a = '', b = ''", [`return ${t.t};`], t.help), t.one ? { a: 'a' } : { a: 'a', b: 'b' }, V); },
+  if: (p) => { const t = test(p); return t && one(fn('check', t.one ? "a = ''" : "a = '', b = ''", [`if (${t.t}) return go('Yes');`, "return go('No');"], t.help), t.one ? { a: 'a' } : { a: 'a', b: 'b' }, {}, YN); },
+  change: (p) => { const w = WORD[p.op || 'upper']; return w && one(fn('changeWords', "text = ''", ['text = String(text);', `return ${w};`]), { v: 'text' }, V); },
+  random: () => one(fn('randomNumber', 'from = 0, to = 0', ['const low = Math.ceil(Math.min(from, to)), high = Math.floor(Math.max(from, to));', 'return low + Math.floor(Math.random() * (high - low + 1));']), { a: 'from', b: 'to' }, V),
+  text: () => one(fn('changeText', "$element, words = ''", ['if (!$element) return;', "if ($element.matches('input, textarea, select')) $element.value = words;", 'else $element.textContent = words;']), { el: '$element', v: 'words' }),
+  class: (p) => { const m = { on: 'add', off: 'remove', flip: 'toggle' }[p.op || 'on']; return m && one(fn('changeClass', "$element, name = ''", ["name = String(name).trim().replace(/^\\./, '');", `if ($element && name) $element.classList.${m}(name);`]), { el: '$element', v: 'name' }); },
+  scroll: () => one(fn('scrollTo', '$element', ["if ($element) $element.scrollIntoView({ behavior: 'smooth', block: 'center' });"]), { el: '$element' }),
+  log: () => one(fn('note', "words = ''", ['console.log(words);']), { v: 'words' }),
+  wait: () => one(fn('async wait', 'seconds = 0', ['await new Promise((done) => setTimeout(done, seconds * 1000));']), { n: 'seconds' }),
+  go: (p) => (p.to === 'url' ? one(fn('goTo', "address = ''", ["if (/^(https?:|mailto:|tel:|[^:]*$)/i.test(address)) location.href = address;"]), { url: 'address' }) : null),
+  fetch: (p) => ((p.op || 'get') === 'get' && !String(p.path || '').trim() ? one(fn('async getFrom', "address = ''", ['try {', '  const answer = await fetch(address), text = await answer.text();', '  let data = text;', '  try { data = JSON.parse(text); } catch {}', "  return go(answer.ok ? 'Got it' : 'Failed', { data });".replace("go(answer.ok ? 'Got it' : 'Failed', { data })", "answer.ok ? go('Got it', { data }) : go('Failed', { data })"), "} catch {", "  return go('Failed');", '}']), { url: 'address' }, { out: 'data' }, { out: 'go_got_it', failed: 'go_failed' }) : null),
+};
+export const canCode = (n) => !!CODE[n.t]?.(n.p);
+export const asCode = (n) => CODE[n.t]?.(n.p) || null;

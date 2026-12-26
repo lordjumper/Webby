@@ -30,6 +30,16 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) => ApplyTheme(_bridge.IsDark());
         Loaded += async (_, _) => await InitAsync();
         Closing += OnClosing;
+        StateChanged += (_, _) => Rest(WindowState == WindowState.Minimized);
+    }
+
+    // minimised, it stops drawing and gives back what memory it can
+    private void Rest(bool on)
+    {
+        if (Web.CoreWebView2 is not { } core) return;
+        Web.Visibility = on ? Visibility.Hidden : Visibility.Visible;
+        core.MemoryUsageTargetLevel = on ? CoreWebView2MemoryUsageTargetLevel.Low : CoreWebView2MemoryUsageTargetLevel.Normal;
+        if (!on && IsActive) Web.Focus();
     }
 
     private async Task InitAsync()

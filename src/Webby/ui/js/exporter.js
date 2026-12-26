@@ -39,7 +39,7 @@ export function buildSite({ preview = false, show = null, watch = null } = {}) {
     const body = describe(p.root, env, null);
     if (p.guard && d.db && d.auth.on) body.attrs['data-guard'] = '';
     const inner = p.root.children.map((c) => renderHtml(c, env, 1, p.root)).join('');
-    const logic = forSite(p.logic, env); if (logic?.nodes.some((n) => n.t === 'move' && n.p.op === 'own')) env.features.add('click-anim'); if (logic) usedLibs.add('logic');
+    env.steps = pr.steps; const logic = forSite(p.logic, env); if (logic?.nodes.some((n) => n.t === 'move' && n.p.op === 'own')) env.features.add('click-anim'); if (logic) usedLibs.add('logic');
     env.sealed = env.features.has('live'); env.features.forEach((f) => allFeatures.add(f)); env.libs.forEach((l) => usedLibs.add(l));
     return { p, lang, up, env, body, inner, logic, js: pageJs(p), css: treeCss(p.root, { prefix: '../../' }) + (p.css?.trim() ? `\n/* Custom code */\n${p.css.trim()}\n` : '') };
   });

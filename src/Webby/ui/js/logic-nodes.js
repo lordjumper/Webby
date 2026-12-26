@@ -1,4 +1,5 @@
 // What each logic step looks like. runtime/webby-logic.js has what each one does.
+import { expand } from './logic-own.js';
 const val = (k, l, d = '', x = {}) => ({ k, l, t: 'val', d, ...x });
 const line = (k, l, ph, d = '', x = {}) => ({ k, l, t: 'text', d, ph, ...x });
 const elem = (l = 'Element', k = 'el', x = {}) => ({ k, l, t: 'el', d: '', ...x });
@@ -95,6 +96,7 @@ export const NODES = {
   confetti: { g: 'game', l: 'Confetti', i: 'party-popper', say: 'Throws confetti over the page.' },
 
   code: { g: 'own', l: 'Custom code', i: 'braces', say: 'Write your own step in JavaScript. When you’re done it folds up, with a dot for each input and output in your code.' },
+  own: { g: 'own', l: 'Your step', i: 'package', hide: true, say: 'A step you made out of other steps.' },
 };
 for (const d of Object.values(NODES)) { d.f ??= []; d.takes ??= ['flow', 'action', 'own'].includes(d.g) || (d.g === 'game' && !d.gives?.some((g) => g[0] === 'out')); d.out ??= d.g === 'value' || !d.takes && d.g === 'game' ? [] : NEXT; d.gives ??= []; }
 export const KINDS = [['text', 'Text'], ['number', 'Number'], ['yesno', 'Yes or no'], ['list', 'List'], ['table', 'Table']];
@@ -112,6 +114,7 @@ export function shape(n) {
   // a new row has a box for each column of its table
   if (n.t === 'addrow') return { ...d, f: [d.f[0], ...(n.p.cols || []).map((c) => val(`c_${c}`, c)), d.f[1], val('at', 'Row id', '', on('after', 'before'))] };
   if (n.t === 'turns') return { ...d, out: ['First', 'Second', 'Third', 'Fourth'].slice(0, Number(n.p.n) || 2).map((l, i) => [`t${i}`, l]) };
+  if (n.t === 'own') { const s = n.p.shape; return s ? { ...d, own: true, l: s.l, takes: s.takes, event: s.event, f: s.f.map((x) => (x.t === 'el' ? elem(x.l, x.k) : x.t === 'var' ? { ...which(x.l), k: x.k, ...(x.kind ? { kind: x.kind } : {}) } : val(x.k, x.l, x.d))), out: s.out, gives: s.gives } : d; }
   if (n.t === 'code') { const s = n.p.shape; if (!s) return { ...d, out: NEXT }; return { ...d, l: s.l || d.l, f: s.ins.map((x) => (x.el ? { ...elem(x.l, `in_${x.n}`), code: x.n } : { ...val(`in_${x.n}`, x.l, '', { ph: x.ph }), code: x.n })), out: s.outs, gives: s.gives.map(([k, l]) => [`v_${k}`, l]) }; }
   return d;
 }
@@ -126,7 +129,7 @@ export function retarget(logic, ids) {
 export function inOrder(wires, logic) { if (logic.order) return wires; const at = new Map(logic.nodes.map((n) => [n.id, n.y])); return wires.sort((a, b) => at.get(a.to) - at.get(b.to)); }
 // element ids become classes, pages become addresses, and unfinished parts are left out
 export function forSite(logic, env) {
-  if (!logic?.nodes?.length) return null;
+  if (!logic?.nodes?.length) return null; logic = expand(logic, env.steps);
   const nodes = logic.nodes.filter((n) => NODES[n.t] && !(n.t === 'code' && (!n.p.shape || n.p.err))), at = new Map(nodes.map((n) => [n.id, n]));
   // files that are only named in here still need to go along
   const files = (v) => { if (Array.isArray(v)) return v.map(files); if (typeof v !== 'string' || !v.startsWith('assets/')) return v; env.assets?.add(v); return env.asset ? env.asset(v) : v; };
@@ -170,7 +173,7 @@ export function logicProblems(page, find, pages) {
     const d = shape(n); if (!d) continue; const say = (text, k, x = {}) => out.push({ id: n.id, k, text: `“${d.l}” ${text}`, ...x });
     if (n.t === 'code' && n.p.err) { say(`has a mistake in its code. ${n.p.err}`); continue; }
     const loose = !inn.has(n.id) && !gone.has(n.id) && !used.has(n.id) && !l.wires.some((w) => w.to === n.id);
-    if (loose && d.g !== 'event') { say('isn’t joined to anything, so it never runs', '', { soft: true }); continue; }
+    if (d.event && !d.takes) { /* starts by itself */ } else if (loose && d.g !== 'event') { say('isn’t joined to anything, so it never runs', '', { soft: true }); continue; }
     if (d.g === 'event') { if (!gone.has(n.id)) say('has nothing after it, so nothing happens', '', { soft: true }); if (n.t === 'named' && low(n.p.name) && !tells.has(low(n.p.name))) say(`is never used. No Tell step says “${n.p.name}”`, '', { soft: true }); }
     else if (d.takes && !inn.has(n.id) && !(n.t === 'code' && used.has(n.id))) say('has nothing leading to it, so it never runs', '', { soft: true });
     else if (!d.takes && !used.has(n.id)) say('works something out, but nothing uses it', '', { soft: true });

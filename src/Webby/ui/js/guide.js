@@ -10,8 +10,8 @@ const STEPS = [
   ['Add something', 'Click Heading on the left, or drag it onto the page.', '#rail button[title=Insert]', (a, b) => b.count > a.count],
   ['Make it yours', 'Double-click the words to change them. Colours, sizes and fonts are on the right.', '#right-main', (a, b) => b.all !== a.all && b.count === a.count],
   ['Make it move', 'Select it, open the timeline and pick a movement.', '#top [aria-label="Animation timeline"]', (a, b) => b.moves > a.moves],
-  ['Try it out', 'Press Preview to use the page as a visitor would.', '#top [title="Ctrl P"]', () => $('#app').classList.contains('previewing')],
-  ['Put it online', 'When you’re happy, Publish sends it to your own Vercel or Netlify, and Export saves the files.', '#top [title="Ctrl Shift P"]', () => false],
+  ['Try it out', 'Press Preview to use the page as a visitor would.', '#top [data-go=preview]', () => $('#app').classList.contains('previewing')],
+  ['Put it online', 'When you’re happy, Publish sends it to your own Vercel or Netlify, and Export saves the files.', '#top [data-go=publish]', () => false],
 ];
 export const guideOn = () => !!card;
 export function startGuide() {

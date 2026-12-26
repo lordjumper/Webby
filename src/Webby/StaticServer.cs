@@ -15,6 +15,7 @@ public sealed class StaticServer : IDisposable
         [".otf"] = "font/otf", [".glb"] = "model/gltf-binary", [".gltf"] = "model/gltf+json", [".txt"] = "text/plain", [".xml"] = "application/xml",
     };
 
+    public const string LivePolicy = "sandbox allow-scripts allow-pointer-lock";
     public static string TypeOf(string file) => Types.GetValueOrDefault(Path.GetExtension(file), "application/octet-stream");
 
     public static (long Start, long End)? ParseRange(string? range, long length)
@@ -82,7 +83,7 @@ public sealed class StaticServer : IDisposable
             {
                 // sealed frames have no origin of their own
                 res.Headers["Access-Control-Allow-Origin"] = "*";
-                res.Headers["Content-Security-Policy"] = "sandbox allow-scripts allow-pointer-lock";
+                res.Headers["Content-Security-Policy"] = LivePolicy;
             }
             res.Headers["Accept-Ranges"] = "bytes";
             if (res.StatusCode != 404 && ParseRange(ctx.Request.Headers["Range"], fs.Length) is var (s, en))

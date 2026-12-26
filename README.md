@@ -33,12 +33,14 @@ Every template is an ordinary project, so you can take it apart and change all o
 | 🎨 **Design** | Free layers that stay lined up on any screen, grids, themes, dark mode, and separate tablet and phone layouts |
 | 🎬 **Motion** | Keyframe timeline with curves, ready-made movements, paths to follow, scroll effects, custom cursors, frame-by-frame animation, live shaders |
 | 🧊 **3D** | Drop in FBX, OBJ, GLB, GLTF or STL files |
-| 🧠 **Logic** | Choose something and say what a click does, or join up steps to build more: a notes app, a to-do list, a shop cart, a quiz, a game. Start from small pieces such as a menu, a pop-up or tabs. Keep things in lists and tables, sort steps into named groups, and see what each step does by hovering. Run the page beside its steps to watch them light up, pause and go one at a time, and get mistakes pointed out. No code needed, but you can write your own steps in JavaScript |
+| 🧠 **Logic** | Choose something and say what a click does, or join up steps to build more: a notes app, a to-do list, a shop cart, a quiz, a game. Start from small pieces such as a menu, a pop-up or tabs. Keep things in lists and tables, sort steps into named groups, and see what each step does by hovering. Run the page beside its steps to watch them light up, pause and go one at a time, and get mistakes pointed out. Turn several steps into one step of your own and use it again with different settings. No code needed, but you can turn a step into JavaScript, or write your own |
 | 🗂️ **Tabs** | Keep several projects open, and copy and paste between them |
 | 🧩 **Reuse** | Save anything to your library, sort it into folders and drag it into any project |
 | 📄 **Pages** | Linked headers and footers, several languages, custom 404 page, redirects, blog |
 | 🔌 **Data** | Supabase, PostgreSQL, MySQL, MongoDB, sign-in, Stripe and other services |
 | ⌨️ **Code** | Edit the HTML, CSS and JS of an element, a page or the whole site |
+| 🎥 **Video** | Save a page or animation as an MP4 or a GIF, in wide, square or tall |
+| 📱 **On your phone** | Scan a code to see the page on your phone. It updates as you edit |
 | 🛟 **Safety net** | Undo, earlier versions of every project, and a check for hard-to-read text, broken links and phone problems |
 
 ## Install
@@ -52,6 +54,8 @@ Needs 64-bit Windows 10 (1809 or later) or Windows 11. The setup file isn't sign
 
 - Webby doesn't host your site or its data. It connects to services you already use.
 - Tokens for Vercel, Netlify and Figma are encrypted by Windows and stay on your PC.
+- Webby checks GitHub for a new version when it opens, and sends nothing about you. Click the version number in the corner to turn that off. It never installs anything by itself: the button opens the download page.
+- **See it on your phone** uses a free, temporary [Cloudflare](https://www.cloudflare.com) address, so those pages pass through Cloudflare. You let each phone in yourself, and the address stops working when you stop sharing. Home Wi-Fi works too, but isn't encrypted.
 - Your site's secret keys go into your host's settings, never into Webby. Publishing stops if it spots one in your files.
 
 ## Good to know
@@ -59,8 +63,14 @@ Needs 64-bit Windows 10 (1809 or later) or Windows 11. The setup file isn't sign
 - Open **Logic** with `Ctrl L`. It belongs to the page it's on, and runs in the preview and on your finished site. Answers to a quiz or game are in the page's files, so a determined visitor can find them.
 - For something simple, choose an element and open **Actions** on the right. Webby makes the steps for you.
 - You can paste rows from a spreadsheet into a list or table.
+- Change any keyboard shortcut from the menu, under **Keyboard shortcuts**.
 - In Logic, `Ctrl Enter` runs the page beside its steps. `F8` pauses and `F10` takes one step.
-- Projects are saved in `Documents\Webby Projects`. Components you save stay on your PC.
+- To make your own step in Logic, choose a few steps and press **Make one step**. The pencil opens it again, and saving changes every place it's used.
+- Right-click a step and choose **Turn into code** to see it as JavaScript. Not every step can be turned into code.
+- The book icon in a custom code step opens a guide, with examples you can put straight in.
+- Webby stops drawing while it’s minimised, so it stays out of the way of games and other work.
+- Videos have no sound, and embedded players such as YouTube may not play in them.
+- Projects are saved in `Documents\Webby Projects`, each in its own folder with a file named after it, such as `My shop.webby`. Older projects called `site.webby` still open, and are renamed the next time they're saved. Components you save stay on your PC.
 - There are two ways to bring in a site. **Copy it exactly** keeps its animations and 3D. **Take it apart** turns it into elements you can move and restyle; a moving background keeps running, but other complex animation is simplified.
 - Double-click an exact copy to change it: 3D shapes, materials, lights and cameras (sites made with three.js), any element's look, colours and fonts across the page, words, links, pictures, videos, speed, and the code itself.
 - An exact copy runs in a sealed frame. It can't see the rest of your site or reach the internet, so its forms and live data don't work. It needs a web host; it won't run by double-clicking the file.
