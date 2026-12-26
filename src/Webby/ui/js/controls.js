@@ -24,11 +24,11 @@ export const popoverOpen = () => !!open;
 export function menu(anchor, items) {
   popover(anchor, h('div', { class: 'menu', role: 'menu' }, items.filter(Boolean).map((i) => (i === '-' ? h('hr') : h('button', { role: 'menuitem', class: i[2]?.danger ? 'danger' : '', disabled: i[2]?.off, onclick: () => { closePopover(); i[1](); } }, i[2]?.icon ? icon(i[2].icon, 15) : h('span', { class: 'ico' }, i[2]?.on ? icon('check', 15) : ''), h('span', {}, i[0]), i[2]?.key ? h('kbd', {}, i[2].key) : null)))));
 }
-export function dialog(title, body, actions = [], { width = 440, onclose } = {}) {
+export function dialog(title, body, actions = [], { width = 440, onclose, stay } = {}) {
   const prev = document.activeElement;
   const close = () => { back.remove(); removeEventListener('keydown', esc, true); prev?.focus?.(); onclose?.(); };
-  const esc = (e) => { if (e.key === 'Escape' && !open) { e.stopPropagation(); close(); } };
-  const back = h('div', { class: 'dim', onpointerdown: (e) => { if (e.target === back) close(); } },
+  const leave = () => (stay?.() ? toast('Save or cancel first, so nothing is lost.') : close()), esc = (e) => { if (e.key === 'Escape' && !open) { e.stopPropagation(); leave(); } };
+  const back = h('div', { class: 'dim', onpointerdown: (e) => { if (e.target === back) leave(); } },
     h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, style: { width: `${width}px` } }, h('header', {}, h('h2', {}, title), iconBtn('x', 'Close', close)), h('div', { class: 'dialog-body' }, body), actions.length ? h('footer', {}, actions.map(([label, fn, kind]) => h('button', { class: `btn ${kind || ''}`, onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { if ((await fn(close)) !== false) close(); } finally { b.disabled = false; } } }, label))) : null));
   document.body.append(back);
   addEventListener('keydown', esc, true);

@@ -23,7 +23,8 @@ import { links, measure, checkDialog } from './checkup.js';
 import { startGuide, guideOn } from './guide.js';
 import { initPathTool, drawPath } from './pathtool.js';
 import { initBoard, showBoard, boardOpen, fit } from './board.js';
-import { initLogic, showLogic, logicOpen, logicKey, cancelPick, dropPick, showNode } from './logic.js';
+import { stop as stopLive } from './logic-live.js';
+import { initLogic, showLogic, logicOpen, logicKey, cancelPick, dropPick, showNode, offerLeftovers } from './logic.js';
 import { logicProblems } from './logic-nodes.js';
 import { iconBtn, menu, dialog, toast, toggle, row, closePopover, popoverOpen } from './controls.js';
 import * as tabs from './tabs.js';
@@ -72,7 +73,7 @@ async function boot() {
   setTheme(info.dark); panels = { ...info.prefs?.panels }; setTimeout(() => setDeskW(info.prefs?.wide));
   $('#app').hidden = false;
   await initCanvas($('#stage')); initPathTool();
-  initLeft($('#left-main'), $('#rail')); initInspector($('#right-main')); initTimeline($('#timeline')); initCode($('#code')); initBoard($('#board')); initLogic($('#logic')); st.on('logic', (on) => logic(on)); st.on('try', preview);
+  initLeft($('#left-main'), $('#rail')); initInspector($('#right-main')); initTimeline($('#timeline')); initCode($('#code')); initBoard($('#board')); initLogic($('#logic')); st.on('logic', (on) => logic(on)); st.on('try', preview); st.on('removed', ({ ids, name }) => offerLeftovers(ids, name)); st.on('does', () => { logic(false); tabTo('does'); toast('Choose something on the page, then say what it does on the right.'); });
   st.on('allpages', () => board(true)); st.on('board', () => { layout(); top(); });
   ['save', 'view', 'zoom', 'doc', 'page', 'panels', 'timeline'].forEach((e) => st.on(e, topSoon));
   st.on('import', () => importDialog({ enter: null }).catch(fail)); st.on('panels', layout); st.on('settings', () => { st.select([]); tabTo('settings'); });
@@ -152,7 +153,7 @@ function board(on = !boardOpen()) { if (on) { dropPick(); showLogic(false); } if
 // at: a section to open the preview on, instead of the top
 async function preview(at) {
   at = at?.cls ? at : null;
-  dropPick(); if (boardOpen()) board(false);
+  dropPick(); stopLive(); if (boardOpen()) board(false);
   if (isEditing()) endEdit();
   try { previewing = await call('preview.write', buildSite({ preview: true, show: at?.id })); } catch (e) { return fail(e); }
   const f = h('iframe', { title: 'Preview', src: `${previewing.url}${state.lang && !onlyOnce(state.project, st.page()) ? `${state.lang}/` : ''}${pageFile(st.page())}${at ? `#${at.attrs.id || at.cls}` : ''}`, allow: 'autoplay; fullscreen' });
@@ -189,7 +190,7 @@ function checks() {
   checkRedirects(pr).bad.forEach((b) => w.push([`Redirect ${b.i + 1} is left out: ${b.why}`, set]));
   for (const l of langsOf(pr)) { const n = pr.pages.filter((p) => !onlyOnce(pr, p)).reduce((s, p) => s + phrases(p.root).filter((x) => !said(x, l.code)).length, 0); if (n) w.push([`${n} piece${n > 1 ? 's' : ''} of text not in ${l.name} yet`, () => translateDialog(l.code)]); }
   if (langsOf(pr).length && !pr.url) w.push(['Add your web address so search engines can match up the languages', set]);
-  for (const p of pr.pages) logicProblems(p, (id) => id && M.find(p.root, id)).forEach((b) => w.push([`Logic on ${p.name}: ${b.text}`, () => { if (st.page() !== p) st.goPage(p.id); logic(true); showNode(b.id); }]));
+  for (const p of pr.pages) logicProblems(p, (id) => id && M.find(p.root, id), pr.pages).filter((b) => !b.soft).forEach((b) => w.push([`Logic on ${p.name}: ${b.text}`, () => { if (st.page() !== p) st.goPage(p.id); logic(true); showNode(b.id); }]));
   for (const p of state.project.pages) M.walk(p.root, (n) => {
     if (n.hidden) return false;
     const go = () => { if (boardOpen()) board(false); if (st.page() !== p) st.goPage(p.id); st.select(n.id); tabTo('settings'); };
@@ -234,7 +235,7 @@ function done(r, web, saved) {
 function contextMenu(at) {
   const n = st.primary(), isRoot = n === st.root();
   menu(at, isRoot ? [['Paste', paste, { key: 'Ctrl V', off: !state.clipboard }], ['Page settings', () => st.emit('settings')]] : [
-    M.isText(n) ? ['Edit text', () => editText(n.id), { icon: 'pencil', key: 'Enter' }] : null, ['Animate', () => { tabTo('motion'); toggleTimeline(true); }, { icon: 'diamond' }], ['Logic', () => logic(true), { icon: 'workflow' }], ['Edit code', () => openCode('html', 'element'), { icon: 'code' }], '-',
+    M.isText(n) ? ['Edit text', () => editText(n.id), { icon: 'pencil', key: 'Enter' }] : null, ['Animate', () => { tabTo('motion'); toggleTimeline(true); }, { icon: 'diamond' }], ['Say what it does', () => tabTo('does'), { icon: 'mouse-pointer-click' }], ['Logic', () => logic(true), { icon: 'workflow' }], ['Edit code', () => openCode('html', 'element'), { icon: 'code' }], '-',
     ['Copy', st.copy, { key: 'Ctrl C' }], ['Paste', paste, { key: 'Ctrl V', off: !state.clipboard }], ['Duplicate', st.duplicate, { key: 'Ctrl D' }], ['Copy style', st.copyStyle, { key: 'Ctrl Alt C' }], ['Paste style', st.pasteStyle, { key: 'Ctrl Alt V', off: !state.styleClip }], '-',
     ['Group', st.group, { key: 'Ctrl G' }], n.children?.length ? ['Ungroup', st.ungroup, { key: 'Ctrl Shift G' }] : null, ['Bring forward', () => st.arrange('up'), { key: ']' }], ['Send backward', () => st.arrange('down'), { key: '[' }], ['Centre across', () => alignTo('centre'), { key: 'Alt H', icon: 'align-center-vertical' }], ['Select parent', selectParent, { key: 'Esc' }],
     ['Save to my library', saveToLibrary, { icon: 'component' }], ['Save as my block', saveBlock, { icon: 'package' }], ...(n.comp ? [['Put on every page', () => putEverywhere(n), { icon: 'files', off: state.project.pages.length < 2 }], ['Unlink this copy', () => st.commit(() => C.unlink(n)), { icon: 'unlink' }]] : [['Make linked component', linkIt, { icon: 'link' }]]), '-', ['Delete', st.remove, { danger: true, key: 'Del' }]]);
@@ -253,7 +254,7 @@ function saveBlock() {
   dialog('Save as my block', h('label', { class: 'field' }, 'Name', i, h('small', {}, 'Only in this project. Find it in Library.')), [['Cancel', () => {}], ['Save', () => { st.commit(() => { state.project.blocks.push({ id: Date.now(), name: i.value.trim() || n.name, node: C.plain(n) }); }); toast('Saved to My blocks.'); st.emit('library'); }, 'primary']]); i.select();
 }
 const selectParent = () => { const p = M.parentOf(st.root(), st.primary().id); st.select(p && p !== st.root() ? p.id : []); };
-const SHORT = [['Find anything', 'Ctrl K'], ['Next / previous project', 'Ctrl Tab / Ctrl Shift Tab'], ['Close this project', 'Ctrl W'], ['See all pages', 'Ctrl Shift O'], ['Logic', 'Ctrl L'], ['Select all keyframes, then all elements', 'Ctrl A'], ['Move selected keyframes', 'Left / Right, Shift for 10'], ['Zoom the timeline', 'Ctrl + wheel'], ['Move along the timeline', 'Shift + wheel'], ['Hide or show side panels', 'Ctrl \\'], ['Undo / redo', 'Ctrl Z / Ctrl Y'], ['Copy, paste, duplicate', 'Ctrl C, V, D'], ['Copy / paste style', 'Ctrl Alt C / V'], ['Group / ungroup', 'Ctrl G / Ctrl Shift G'], ['Line up left, centre, right', 'Alt A, H, D'], ['Line up top, middle, bottom', 'Alt W, V, S'], ['Line up by hand', 'Drag sideways'], ['Layer order', '[ and ]'], ['Edit text', 'Enter or double-click'], ['Select parent', 'Esc'], ['Nudge free layers', 'Arrow keys, Shift for 10'], ['Ignore snapping', 'Hold Alt while dragging'], ['Keep proportions', 'Hold Shift while resizing'], ['Timeline play', 'Space'], ['Previous / next frame', ', and .'], ['Preview', 'Ctrl P'], ['Export', 'Ctrl E'], ['Publish', 'Ctrl Shift P'], ['Zoom', 'Ctrl + wheel, Ctrl 0 to fit']];
+const SHORT = [['Find anything', 'Ctrl K'], ['Next / previous project', 'Ctrl Tab / Ctrl Shift Tab'], ['Close this project', 'Ctrl W'], ['See all pages', 'Ctrl Shift O'], ['Logic', 'Ctrl L'], ['Run the page beside its logic', 'Ctrl Enter'], ['Pause it, or take one step', 'F8 / F10'], ['Select all keyframes, then all elements', 'Ctrl A'], ['Move selected keyframes', 'Left / Right, Shift for 10'], ['Zoom the timeline', 'Ctrl + wheel'], ['Move along the timeline', 'Shift + wheel'], ['Hide or show side panels', 'Ctrl \\'], ['Undo / redo', 'Ctrl Z / Ctrl Y'], ['Copy, paste, duplicate', 'Ctrl C, V, D'], ['Copy / paste style', 'Ctrl Alt C / V'], ['Group / ungroup', 'Ctrl G / Ctrl Shift G'], ['Line up left, centre, right', 'Alt A, H, D'], ['Line up top, middle, bottom', 'Alt W, V, S'], ['Line up by hand', 'Drag sideways'], ['Layer order', '[ and ]'], ['Edit text', 'Enter or double-click'], ['Select parent', 'Esc'], ['Nudge free layers', 'Arrow keys, Shift for 10'], ['Ignore snapping', 'Hold Alt while dragging'], ['Keep proportions', 'Hold Shift while resizing'], ['Timeline play', 'Space'], ['Previous / next frame', ', and .'], ['Preview', 'Ctrl P'], ['Export', 'Ctrl E'], ['Publish', 'Ctrl Shift P'], ['Zoom', 'Ctrl + wheel, Ctrl 0 to fit']];
 const shortcuts = () => dialog('Keyboard shortcuts', h('dl', { class: 'keys' }, SHORT.map(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])));
 
 function onKey(e) {
@@ -287,7 +288,7 @@ function onKey(e) {
   const keys = keysPicked();
   if (c && k === 'a') return does(() => pickAllKeys() || (pickKeys([]), st.selectAll()));
   if (c && k === 'c') return does(keys ? copyKeys : st.copy);
-  if (c && k === 'x') return does(keys ? () => { copyKeys(); deleteKeys(); } : () => { st.copy(); st.remove(); });
+  if (c && k === 'x') return does(keys ? () => { copyKeys(); deleteKeys(); } : () => { st.copy(); st.remove(true); });
   if (c && k === 'v') return does(state.keyClip ? pasteKeys : paste);
   if (c && k === 'd') return does(st.duplicate);
   if (c && k === 'g') return does(e.shiftKey ? st.ungroup : st.group);

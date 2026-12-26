@@ -201,11 +201,11 @@ export function moveNodes(ids, parentId, index) {
     target.children.splice(anchor ? target.children.indexOf(anchor) : target.children.length, 0, ...nodes);
   });
 }
-export function remove() {
+export function remove(moving) {
   const picks = topPicks().filter((n) => !n.locked);
-  if (!picks.length) return;
+  if (!picks.length) return; const ids = []; picks.forEach((p) => walk(p, (n) => { ids.push(n.id); }));
   commit(() => { picks.forEach((n) => { const p = parentOf(root(), n.id); p.children.splice(p.children.indexOf(n), 1); }); state.sel = []; });
-  emit('sel');
+  emit('sel'); if (moving !== true) emit('removed', { ids, name: picks.length > 1 ? `${picks.length} elements` : picks[0].name });
 }
 export function selectAll() {
   const p = state.sel.length ? parentOf(root(), state.sel[0]) || root() : root();

@@ -11,7 +11,7 @@ const LIBS = { anime: 'anime.min.js', lenis: 'lenis.min.js', lottie: 'lottie.min
 const fileOf = (p) => fileName(state.project, p);
 const nameOf = (p) => { const n = fileOf(p).replace('.html', ''); return n === 'index' && !state.project.pages.some((q) => q !== p && q.slug === 'home') ? 'home' : n; };
 
-export function buildSite({ preview = false, show = null } = {}) {
+export function buildSite({ preview = false, show = null, watch = null } = {}) {
   const pr = state.project, d = dataOf(pr), blog = blogOf(d), widgets = !preview && hasWidgets(d), assets = new Set(), lives = new Set(), allFeatures = new Set(), usedLibs = new Set(), files = [];
   const linked = linkedIds(pr).add(show), index = new Map();
   pr.pages.forEach((p) => M.walk(p.root, (n) => { index.set(n.id, [n, p]); }));
@@ -57,10 +57,10 @@ export function buildSite({ preview = false, show = null } = {}) {
     const said = (lang && p.tr?.[lang]) || {}, desc = said.desc || p.desc, name = nameOf(p), title = said.title || p.title || (pr.pages[0] === p ? pr.name : `${p.name} | ${pr.name}`);
     if (css.trim() && !lang) add(`css/pages/${name}.css`, css);
     if (js.trim() && !lang) add(`js/pages/${name}.js`, js);
-    if (logic && !lang) add(`js/pages/${name}.logic.js`, logic.js);
+    if (logic && !lang) add(`js/pages/${name}.logic.js`, (watch ? `WebbyTrace.page = ${JSON.stringify(p.id)}; WebbyTrace.paused = ${!!watch.paused};\n` : '') + logic.js);
     [p.image, pr.favicon].filter(Boolean).forEach((a) => assets.add(a));
     const abs = (x) => (pr.url ? `${pr.url}/${x}` : up + x), web = (code) => abs(at(p, code).replace(/(^|\/)index\.html$/, '$1')), again = pr.url && langs.length && !onlyOnce(pr, p), ext = pr.external;
-    const local = [...['anime', 'lottie', 'lenis'].filter((l) => env.libs.has(l)).map((l) => `js/vendor/${LIBS[l]}`), ...(env.features.size || pr.smooth ? ['js/webby.js'] : []), ...(env.libs.has('3d') ? ['js/vendor/webby-3d.js'] : []), ...(env.libs.has('data') ? ['js/data-config.js', ...(d.db === 'supabase' ? ['js/vendor/supabase.min.js'] : []), 'js/webby-data.js'] : []), ...(env.libs.has('writer') ? ['js/blog-text.js', 'js/webby-write.js'] : []), ...(widgets && !takesPasswords(p) ? ['js/integrations.js'] : []), ...(logic ? ['js/webby-logic.js', `js/pages/${name}.logic.js`] : []), ...(has('js/main.js') ? ['js/main.js'] : []), ...(js.trim() ? [`js/pages/${name}.js`] : [])];
+    const local = [...['anime', 'lottie', 'lenis'].filter((l) => env.libs.has(l)).map((l) => `js/vendor/${LIBS[l]}`), ...(env.features.size || pr.smooth ? ['js/webby.js'] : []), ...(env.libs.has('3d') ? ['js/vendor/webby-3d.js'] : []), ...(env.libs.has('data') ? ['js/data-config.js', ...(d.db === 'supabase' ? ['js/vendor/supabase.min.js'] : []), 'js/webby-data.js'] : []), ...(env.libs.has('writer') ? ['js/blog-text.js', 'js/webby-write.js'] : []), ...(widgets && !takesPasswords(p) ? ['js/integrations.js'] : []), ...(logic ? [...(watch ? ['js/webby-trace.js'] : []), 'js/webby-logic.js', `js/pages/${name}.logic.js`] : []), ...(has('js/main.js') ? ['js/main.js'] : []), ...(js.trim() ? [`js/pages/${name}.js`] : [])];
     const head = [
       '<meta charset="utf-8">', env.sealed && `<meta http-equiv="Content-Security-Policy" content="frame-src 'self' ${[...new Set([...[...inner.matchAll(/<iframe[^>]*\ssrc="(https:\/\/[\w.:-]+)/g)].map((m) => m[1]), ...(widgets ? widgetHosts(d) : [])])].join(' ')}">`, '<meta name="viewport" content="width=device-width, initial-scale=1">', `<title>${esc(title)}</title>`,
       p.id === pr.notFound && '<meta name="robots" content="noindex">', desc && `<meta name="description" content="${esc(desc)}">`, `<meta property="og:title" content="${esc(title)}">`, desc && `<meta property="og:description" content="${esc(desc)}">`, p.image && `<meta property="og:image" content="${esc(abs(p.image))}">`,
@@ -85,7 +85,7 @@ export function buildSite({ preview = false, show = null } = {}) {
 
   files.forEach((f) => { for (const m of f.text.matchAll(/assets\/[^"'()\s<>\\]+/g)) { const a = state.assets.find((x) => x.path === m[0] || x.path === decodeURIComponent(m[0])); if (a) assets.add(a.path); } });
   [...assets].filter((a) => a.startsWith('assets/models/')).forEach((a) => { const dir = a.slice(0, a.lastIndexOf('/') + 1); state.assets.forEach((x) => { if (x.path.startsWith(dir)) assets.add(x.path); }); });
-  return { files, live: [...lives], assets: [...assets].filter((a) => a.startsWith('assets/')), runtime: [...(runtime ? [{ from: 'webby.js', to: 'js/webby.js' }] : []), ...(usedLibs.has('data') ? [{ from: 'webby-data.js', to: 'js/webby-data.js' }, ...(d.db === 'supabase' ? [{ from: 'supabase.min.js', to: 'js/vendor/supabase.min.js' }] : [])] : []), ...(usedLibs.has('logic') ? [{ from: 'webby-logic.js', to: 'js/webby-logic.js' }] : []), ...(usedLibs.has('writer') ? ['blog-text.js', 'webby-write.js'].map((f) => ({ from: f, to: `js/${f}` })) : []), ...[...usedLibs].filter((l) => LIBS[l]).map((l) => ({ from: LIBS[l], to: `js/vendor/${LIBS[l]}` }))] };
+  return { files, live: [...lives], assets: [...assets].filter((a) => a.startsWith('assets/')), runtime: [...(runtime ? [{ from: 'webby.js', to: 'js/webby.js' }] : []), ...(usedLibs.has('data') ? [{ from: 'webby-data.js', to: 'js/webby-data.js' }, ...(d.db === 'supabase' ? [{ from: 'supabase.min.js', to: 'js/vendor/supabase.min.js' }] : [])] : []), ...(usedLibs.has('logic') ? [{ from: 'webby-logic.js', to: 'js/webby-logic.js' }, ...(watch ? [{ from: 'webby-trace.js', to: 'js/webby-trace.js' }] : [])] : []), ...(usedLibs.has('writer') ? ['blog-text.js', 'webby-write.js'].map((f) => ({ from: f, to: `js/${f}` })) : []), ...[...usedLibs].filter((l) => LIBS[l]).map((l) => ({ from: LIBS[l], to: `js/vendor/${LIBS[l]}` }))] };
 }
 const takesPasswords = (p) => { let r = false; M.walk(p.root, (n) => { if (n.attrs.type === 'password' || n.fx.writer) r = true; }); return r; };
 export const pageFile = fileOf;

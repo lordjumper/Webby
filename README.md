@@ -33,7 +33,7 @@ Every template is an ordinary project, so you can take it apart and change all o
 | 🎨 **Design** | Free layers that stay lined up on any screen, grids, themes, dark mode, and separate tablet and phone layouts |
 | 🎬 **Motion** | Keyframe timeline with curves, ready-made movements, paths to follow, scroll effects, custom cursors, frame-by-frame animation, live shaders |
 | 🧊 **3D** | Drop in FBX, OBJ, GLB, GLTF or STL files |
-| 🧠 **Logic** | Join up steps to make a page react: a notes app, a to-do list, a shop cart, a quiz, a game. Keep things in tables, sort steps into named groups, and see what each step does by hovering. No code needed, but you can write your own steps in JavaScript |
+| 🧠 **Logic** | Choose something and say what a click does, or join up steps to build more: a notes app, a to-do list, a shop cart, a quiz, a game. Start from small pieces such as a menu, a pop-up or tabs. Keep things in lists and tables, sort steps into named groups, and see what each step does by hovering. Run the page beside its steps to watch them light up, pause and go one at a time, and get mistakes pointed out. No code needed, but you can write your own steps in JavaScript |
 | 🗂️ **Tabs** | Keep several projects open, and copy and paste between them |
 | 🧩 **Reuse** | Save anything to your library, sort it into folders and drag it into any project |
 | 📄 **Pages** | Linked headers and footers, several languages, custom 404 page, redirects, blog |
@@ -57,6 +57,9 @@ Needs 64-bit Windows 10 (1809 or later) or Windows 11. The setup file isn't sign
 ## Good to know
 
 - Open **Logic** with `Ctrl L`. It belongs to the page it's on, and runs in the preview and on your finished site. Answers to a quiz or game are in the page's files, so a determined visitor can find them.
+- For something simple, choose an element and open **Actions** on the right. Webby makes the steps for you.
+- You can paste rows from a spreadsheet into a list or table.
+- In Logic, `Ctrl Enter` runs the page beside its steps. `F8` pauses and `F10` takes one step.
 - Projects are saved in `Documents\Webby Projects`. Components you save stay on your PC.
 - There are two ways to bring in a site. **Copy it exactly** keeps its animations and 3D. **Take it apart** turns it into elements you can move and restyle; a moving background keeps running, but other complex animation is simplified.
 - Double-click an exact copy to change it: 3D shapes, materials, lights and cameras (sites made with three.js), any element's look, colours and fonts across the page, words, links, pictures, videos, speed, and the code itself.

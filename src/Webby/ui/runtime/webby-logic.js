@@ -95,12 +95,14 @@
 
   function start(graph, own = {}) {
     const nodes = new Map(graph.nodes.map((n) => [n.id, n])), vars = new Map(), byName = new Map(), next = new Map(), feed = new Map(), watch = new Map(), called = new Map(), stops = new AbortController(), hear = { signal: stops.signal };
+    const T = window.WebbyTrace; // only there while Webby is watching the page run
     for (const [from, port, to, into] of graph.wires) { if (into === 'in') { const k = `${from}.${port}`; next.set(k, [...(next.get(k) || []), to]); } else feed.set(`${to}.${into}`, [from, port]); }
     for (const v of graph.vars) {
       const kind = kinds[v.type] || str, x = { ...v, kind, start: kind(v.value), key: `webby-logic:${v.id}` }; x.now = Array.isArray(x.start) ? [...x.start] : x.start;
       if (v.keep) try { const s = localStorage.getItem(x.key); if (s !== null) x.now = kind(JSON.parse(s)); } catch { }
       vars.set(v.id, x); byName.set(low(v.name), x);
     }
+    T?.begin([...vars.values()], str);
     const el = (n, ctx, k = 'el') => { const q = n.p[k], c = ctx?.copy; return !q ? null : (c && (c.matches(q) ? c : c.querySelector(q))) || document.querySelector(q); };
     const makes = new Map(), fns = new Map(), done = new Set(), turn = new Map(), pauses = new Map();
     for (const [id, make] of Object.entries(own)) try { fns.set(id, make(goes)); } catch (e) { console.error('Webby logic: a custom step could not start.', e); }
@@ -117,7 +119,7 @@
       const only = /^\{([^{}]+)\}$/.exec(t.trim()), v = only && lookup(only[1], more); if (v) return v.now;
       return t.replace(/\{([^{}]+)\}/g, (all, name) => { const x = lookup(name, more); return x ? str(x.now) : all; });
     };
-    const get = (n, k, ctx) => { const f = feed.get(`${n.id}.${k}`); return f ? value(nodes.get(f[0]), f[1], ctx) : fill(n.p[k]); };
+    const get = (n, k, ctx) => { const f = feed.get(`${n.id}.${k}`); if (!f) return fill(n.p[k]); const v = value(nodes.get(f[0]), f[1], ctx); T?.carry(f[0], f[1], n.id, k, v); return v; };
     const value = (n, port, ctx) => {
       if (!n) return '';
       if (`${n.id}.${port}` in ctx.out) return ctx.out[`${n.id}.${port}`];
@@ -138,15 +140,15 @@
       },
       touching: (n, g, ctx) => { const a = el(n, ctx)?.getBoundingClientRect(), b = el(n, ctx, 'el2')?.getBoundingClientRect(); return !!a && !!b && a.width > 0 && b.width > 0 && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top; },
       // a custom step with nothing in front of it works like a sum: it runs when its answer is needed
-      code: (n, g, ctx, port) => { if (led.has(n.id)) return ''; try { const x = runCode(n, g, ctx); if (x?.then) { x.catch(() => {}); return ''; } return port === 'v_' ? x : x?.[port.slice(2)] ?? ''; } catch (e) { oops(n, e); return ''; } }, rows: (n, g, ctx, port) => { const l = found(n, g); return port === 'count' ? l.length : port === 'first' ? l[0]?.id ?? '' : l; },
-      cell: (n, g, ctx, port) => { const some = g('among'), l = Array.isArray(some) ? some.filter(isRow) : rowsOf(n), i = at(l, g('id')), r = l[i]; return port === 'place' ? i + 1 : port === 'next' ? (i < 0 ? '' : l[i + 1]?.id ?? '') : port === 'prev' ? l[i - 1]?.id ?? '' : part(r, n.p.col || 'id') ?? ''; }, list: (n, g) => LISTS[n.p.op || 'item'](list(g('v')), g('n')), time: (n, g) => TIMES[n.p.op || 'day'](g('v')),
+      code: (n, g, ctx, port) => { if (led.has(n.id)) return ''; try { const x = runCode(n, g, ctx); if (x?.then) { x.catch(() => {}); return ''; } return port === 'v_' ? x : x?.[port.slice(2)] ?? ''; } catch (e) { oops(n, e, ctx); return ''; } }, rows: (n, g, ctx, port) => { const l = found(n, g); return port === 'count' ? l.length : port === 'first' ? l[0]?.id ?? '' : l; },
+      cell: (n, g, ctx, port) => { const some = g('among'), l = Array.isArray(some) ? some.filter(isRow) : rowsOf(n), i = at(l, g('id'), n.p.find), r = l[i]; return port === 'place' ? i + 1 : port === 'next' ? (i < 0 ? '' : l[i + 1]?.id ?? '') : port === 'prev' ? l[i - 1]?.id ?? '' : part(r, n.p.col || 'id') ?? ''; }, list: (n, g) => LISTS[n.p.op || 'item'](list(g('v')), g('n')), time: (n, g) => TIMES[n.p.op || 'day'](g('v')),
     };
-    const led = new Set(graph.wires.filter((w) => w[3] === 'in').map((w) => w[2])), oops = (n, e) => console.error('Webby logic: a custom step went wrong.', e);
+    const led = new Set(graph.wires.filter((w) => w[3] === 'in').map((w) => w[2])), oops = (n, e, ctx) => { console.error('Webby logic: a custom step went wrong.', e); T?.oops(n.id, e, ctx?.run); };
     // a typed 5 is handed over as the number 5, and an empty box leaves the input to its own default
     const given = (v) => (typeof v === 'string' && v.trim() !== '' && String(Number(v)) === v.trim() ? Number(v) : v === '' ? undefined : v);
     const runCode = (n, g, ctx) => fns.get(n.id)?.(...n.p.ins.map(([k, isEl]) => (isEl ? el(n, ctx, k) : given(g(k)))));
     // ---- tables
-    const rowsOf = (n) => { const v = vars.get(n.p.var); return v?.type === 'table' ? v.now : []; }, at = (l, id) => l.findIndex((r) => r.id === str(id));
+    const rowsOf = (n) => { const v = vars.get(n.p.var); return v?.type === 'table' ? v.now : []; }, at = (l, id, by) => (by === 'n' ? (Number(id) >= 1 && Number(id) <= l.length ? Math.floor(Number(id)) - 1 : -1) : l.findIndex((r) => r.id === str(id)));
     const found = (n, g) => {
       let l = rowsOf(n); const c = n.p.col, op = n.p.op || 'is', v = ['yes', 'no'].includes(op) || !c ? '' : g('v');
       if (c) l = l.filter((r) => (c === '*' ? Object.keys(r).filter((k) => k !== 'id').some((k) => TESTS[op](r[k], v)) : TESTS[op](part(r, c) ?? '', v)));
@@ -156,7 +158,7 @@
     const seatRow = (l, row, op, to) => { const i = at(l, to), k = op === 'start' ? 0 : op === 'end' || i < 0 ? l.length : op === 'after' ? i + 1 : i; return [...l.slice(0, k), row, ...l.slice(k)]; };
     const TABLES = {
       addrow: (l, n, g, ctx) => { const row = { ...Object.fromEntries((n.p.cols || []).map((c) => [c, g(`c_${c}`)])), id: newId() }; ctx.out[`${n.id}.id`] = row.id; return seatRow(l, row, n.p.op || 'end', ['after', 'before'].includes(n.p.op) ? g('at') : ''); },
-      setrow: (l, n, g) => { const i = at(l, g('id')), c = n.p.col || 'id'; if (i < 0 || c === 'id') return l; const was = part(l[i], c) ?? ''; return l.map((r, k) => (k === i ? { ...r, [c]: n.p.op === 'flip' ? !yes(was) : n.p.op === 'add' ? num(was) + num(g('v')) : g('v') } : r)); },
+      setrow: (l, n, g) => { const i = at(l, g('id'), n.p.find), c = n.p.col || 'id'; if (i < 0 || c === 'id') return l; const was = part(l[i], c) ?? ''; return l.map((r, k) => (k === i ? { ...r, [c]: n.p.op === 'flip' ? !yes(was) : n.p.op === 'add' ? num(was) + num(g('v')) : g('v') } : r)); },
       moverow: (l, n, g) => { const id = g('id'), i = at(l, id), op = n.p.op || 'before'; if (i < 0) return l; const rest = l.filter((_, k) => k !== i); if (op === 'up' || op === 'down') { const k = Math.max(0, Math.min(rest.length, i + (op === 'up' ? -1 : 1))); return [...rest.slice(0, k), l[i], ...rest.slice(k)]; } const to = ['before', 'after'].includes(op) ? g('to') : ''; return str(to) === str(id) ? l : seatRow(rest, l[i], op, to); },
       cutrow: (l, n, g) => { const v = g('v'), c = n.p.col || 'id'; return l.filter((r) => !same(part(r, c) ?? '', v)); },
     };
@@ -187,6 +189,7 @@
       if (!v) return;
       const was = JSON.stringify(v.now); v.now = v.kind(to);
       if (JSON.stringify(v.now) === was) return;
+      T?.put(v.id, v.name, v.now, ctx.run);
       if (v.keep) try { localStorage.setItem(v.key, JSON.stringify(v.now)); } catch { }
       for (const id of watch.get(v.id) || []) await follow(id, 'out', { ...ctx, out: { ...ctx.out, [`${id}.value`]: v.now } });
     }
@@ -235,7 +238,7 @@
         addEventListener('keyup', (k) => down.delete(k.key), hear); addEventListener('blur', () => down.clear(), hear);
       },
       code: async (n, g, ctx) => {
-        let x; try { x = await runCode(n, g, ctx); } catch (e) { oops(n, e); return 'stop'; } ctx.run.left = LIMIT;
+        let x; try { x = await runCode(n, g, ctx); } catch (e) { oops(n, e, ctx); return 'stop'; } ctx.run.left = LIMIT;
         const exit = x && typeof x === 'object' && EXIT in x ? x[EXIT] : null, v = exit === null ? x : x.values;
         for (const k of n.p.gives) ctx.out[`${n.id}.v_${k}`] = k === '' ? v ?? '' : v?.[k] ?? '';
         return exit === null ? 'out' : portKey(exit);
@@ -281,15 +284,16 @@
         return low(guess) !== '' && low(guess) === low(answer) ? 'right' : 'wrong';
       },
     };
-    async function step(id, ctx) {
+    async function step(id, ctx, from, port) {
       const n = nodes.get(id), f = n && STEPS[n.t]; if (!f || ctx.run.over || ctx.brk) return;
-      if (--ctx.run.left < 0) { ctx.run.over = true; return console.warn('Webby logic: stopped a loop that never ends. Add a Wait to it.'); }
-      const way = await f(n, (k) => get(n, k, ctx), ctx);
+      const hold = T?.step(id, from, port, ctx.run); if (hold) await hold;
+      if (--ctx.run.left < 0) { ctx.run.over = true; T?.oops(id, 'This went round and round without stopping. Add a Wait to it.', ctx.run); return console.warn('Webby logic: stopped a loop that never ends. Add a Wait to it.'); }
+      let way; try { way = await f(n, (k) => get(n, k, ctx), ctx); } catch (e) { T?.oops(id, e, ctx.run); throw e; }
       if (typeof way !== 'string') return follow(id, 'out', ctx);
       if (way !== 'stop') return follow(id, way, ctx);
     }
-    async function follow(id, port, ctx) { for (const to of next.get(`${id}.${port}`) || []) await step(to, ctx); }
-    const fire = (n, out = {}, x = {}, port = 'out') => follow(n.id, port, { out: Object.fromEntries(Object.entries(out).map(([k, v]) => [`${n.id}.${k}`, v])), deep: 0, run: { left: LIMIT }, ...x }).catch((e) => console.error('Webby logic:', e));
+    async function follow(id, port, ctx) { for (const to of next.get(`${id}.${port}`) || []) await step(to, ctx, id, port); }
+    const fire = (n, out = {}, x = {}, port = 'out') => { const run = { left: LIMIT }; if (T) { if (x.timed && T.paused) return; T.fire(n.id, run, x.timed); for (const [k, v] of Object.entries(out)) T.carry(n.id, k, '', '', v); } return follow(n.id, port, { out: Object.fromEntries(Object.entries(out).map(([k, v]) => [`${n.id}.${k}`, v])), deep: 0, run, ...x }).catch((e) => console.error('Webby logic:', e)); };
 
     const list_ = (map, k, id) => map.set(k, [...(map.get(k) || []), id]), all = [...nodes.values()], keyed = all.some((n) => n.t === 'key');
     // "Ctrl K" and "Shift Enter" as well as "Enter"

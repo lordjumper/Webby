@@ -14,6 +14,7 @@ import { translateDialog } from './screens.js';
 import { dataOf, allTables, signIns, SIGNINS, usesServer } from './integrations.js';
 import { fieldsFor, recordCard, authFields } from './elements.js';
 import { gallery } from './presets.js';
+import { doesTab } from './does.js';
 import { SHAPES, kindOf, setShape, shapeStyles } from './shapes.js';
 const { state, primary, root, setStyle, setStyles, cascaded, ownStyle } = st;
 
@@ -29,7 +30,7 @@ function more(key, ...items) {
 export function settingsIndex() {
   const keep = [every, collapsed, tab], n = primary(), isRoot = n === root(), out = [], had = new Set(); every = true; collapsed = {};
   try {
-    for (const [k, f] of [['design', design], ['motion', motion], ['settings', settings]]) for (const sec of h('div', {}, f(n, isRoot)).querySelectorAll('.sec')) {
+    for (const [k, f] of [['design', design], ['motion', motion], ['does', does], ['settings', settings]]) for (const sec of h('div', {}, f(n, isRoot)).querySelectorAll('.sec')) {
       const title = sec.querySelector('.sec-t').textContent, add = (label, prop = '') => { const id = `${k}|${title}|${label}`; if (label && /[a-z]/i.test(label) && !had.has(id)) { had.add(id); out.push({ tab: k, sec: sec.dataset.k, title, label, prop }); } }; add(title);
       sec.querySelectorAll('.lb, .grip').forEach((x) => add(x.textContent, (x.title || '').split(/[:(\n]/)[0].trim()));
     }
@@ -73,10 +74,10 @@ function draw() {
   const top = host.querySelector('.insp-body')?.scrollTop || 0;
   const n = primary(), isRoot = n === root(), T = M.TYPES[n.type];
   const states = h('div', { class: 'statebar' }, select({ value: state.st, options: Object.entries(STATES), set: st.setSt }), state.bp !== 'desktop' ? h('span', { class: 'bpnote' }, `Editing ${BREAKPOINTS[state.bp].label.toLowerCase()} only`) : null);
-  const body = { design, motion, settings }[tab](n, isRoot);
+  const body = { design, motion, does, settings }[tab](n, isRoot);
   host.replaceChildren(
     h('div', { class: 'insp-head' }, icon(T.icon, 16), h('strong', {}, state.sel.length > 1 ? `${state.sel.length} elements` : n.name), tab === 'design' ? states : null),
-    h('nav', { class: 'tabs' }, [['design', 'Design'], ['motion', 'Motion'], ['settings', 'Settings']].map(([k, l]) => h('button', { class: tab === k ? 'on' : '', onclick: () => showTab(k) }, l))),
+    h('nav', { class: 'tabs' }, [['design', 'Design'], ['motion', 'Motion'], ['does', 'Actions'], ['settings', 'Settings']].map(([k, l]) => h('button', { class: tab === k ? 'on' : '', onclick: () => showTab(k) }, l))),
     h('div', { class: 'insp-body' }, body));
   host.querySelector('.insp-body').scrollTop = top;
 }
@@ -291,9 +292,10 @@ function motion(n, isRoot) {
     isRoot ? simple('cursor', 'Custom cursor', { type: 'ring', color: '#ffffff' }, cursorRows(n)) : null,
     isRoot ? null : simple('cursor-over', 'Cursor over this', { label: 'View' }, overRows(n)),
     section('m-point', 'Mouse pointer', [row('Pointer', select({ value: pointerOf(n), ph: 'Automatic', options: [...POINTERS, ['image', 'My picture']], set: async (v) => { if (v !== 'image') return st.setStyle('cursor', v); const p = await pickAsset('images'); if (p) st.setStyle('cursor', `url("${p}") 4 4, auto`); } })), pointerOf(n) === 'image' ? h('p', { class: 'hint' }, 'Browsers only show pointer pictures up to 128 pixels wide, and 32 looks best.') : null]),
-    section('m-act', 'When clicked', actions(n), iconBtn('plus', 'Add a click action', () => st.edit((x) => { (x.actions ||= []).push({ do: 'toggle', target: '' }); }), { size: 14 })),
   ];
 }
+// click actions from before sentences, and the ones menus and pop-ups come with, are kept as they are
+const does = (n) => doesTab(n, section, n.actions?.length ? section('m-act', 'Also when clicked', actions(n)) : null);
 function actions(n) {
   const all = [];
   M.walk(root(), (x) => { if (x !== root()) all.push([x.id, x.name + (x.html && M.isText(x) ? `: ${x.html.replace(/<[^>]+>/g, '').slice(0, 18)}` : '')]); });
@@ -325,6 +327,7 @@ function general(n) {
       row('Class', text({ value: n.cls, mono: true, set: (v) => renameClass(n, v) })),
       row('More classes', text({ value: (n.classes || []).join(' '), mono: true, set: (v) => st.edit((x) => { x.classes = v.split(/\s+/).filter(Boolean); }) })),
       A('ID', 'id', { mono: true }),
+      row('Starts hidden', toggle({ value: !!n.away, label: 'Starts hidden, until an action shows it', set: (v) => st.edit((x) => { if (v) x.away = true; else delete x.away; }) })),
       row('Lock', toggle({ value: n.locked, label: 'Lock', set: (v) => st.edit((x) => { x.locked = v; }) })),
     ]),
     section('s-attr', 'Attributes', [

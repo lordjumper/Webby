@@ -362,7 +362,7 @@ function switchedOff(node, project) {
 }
 export function renderHtml(node, env, depth = 0, parent = null) {
   if (node.hidden || switchedOff(node, env.project)) return '';
-  const d = describe(node, env, parent);
+  const d = describe(node, env, parent); if (node.away) d.attrs.class += ' is-hidden'; // until a step shows it
   const pad = '  '.repeat(depth);
   const open = `${pad}<${d.tag}${attrString(d.attrs)}>`;
   if (VOID.has(d.tag)) return open + '\n';

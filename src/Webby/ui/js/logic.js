@@ -2,27 +2,32 @@
 import { h, icon, uid, clone, clamp, drag, $ } from './util.js';
 import * as M from './model.js';
 import * as st from './store.js';
-import { NODES, GROUPS, KINDS, defaults, visible, shape, logicProblems, syncColumns } from './logic-nodes.js';
+import { NODES, GROUPS, KINDS, WAYS, defaults, visible, shape, logicProblems, syncColumns, inOrder, leftovers, dropLeftovers } from './logic-nodes.js';
+import { live, initLive, start as startLive, stop as stopLive, pause as pauseLive, next as nextStep } from './logic-live.js';
 import { readCode, SAMPLE } from './logic-code.js';
 import { pickAsset } from './left.js';
-import { STARTERS } from './logic-starters.js';
+import { STARTERS, EVERYDAY } from './logic-starters.js';
+import { valueDialog as openValue } from './logic-values.js';
 import { popover, closePopover, menu, dialog, text, select, toggle, color, iconBtn, toast, row } from './controls.js';
 const { state } = st;
 const SVG = 'http://www.w3.org/2000/svg';
 
-let host, area, world, lines, side, open = false, view = { x: 60, y: 60, z: 1 }, sel = new Set(), wire = null, joining = null, picking = null, clip = null, queued = 0, query = '';
+let host, area, world, lines, side, open = false, view = { x: 60, y: 60, z: 1 }, sel = new Set(), wire = null, joining = null, picking = null, back = null, clip = null, queued = 0, query = '', faults = [], fresh = false;
 const cards = new Map(), views = new Map();
 export const logicOpen = () => open;
 const graph = () => st.page().logic || { vars: [], nodes: [], wires: [] };
 const nodeAt = (id) => graph().nodes.find((n) => n.id === id);
-const edit = (fn, key = '') => st.commit(() => { const l = st.page().logic ||= { vars: [], nodes: [], wires: [] }; fn(l); tidy(l); syncColumns(l); }, key && `logic:${key}`);
+const shown = (l) => new Set(l.nodes.filter((n) => n.t === 'show' && n.p.op !== 'hide').map((n) => n.p.el));
+const edit = (fn, key = '') => st.commit(() => { const l = st.page().logic ||= { vars: [], nodes: [], wires: [], order: 1 }, was = shown(l); if (!l.order) { inOrder(l.wires, l); l.order = 1; } fn(l); tidy(l); syncColumns(l); const now = shown(l); was.forEach((id) => { const e = id && !now.has(id) && M.find(st.root(), id); if (e) delete e.away; }); }, key && `logic:${key}`); // nothing stays hidden once no step shows it
+export { edit as editLogic };
 const toWorld = (x, y) => { const r = area.getBoundingClientRect(); return [(x - r.left - view.x) / view.z, (y - r.top - view.y) / view.z]; };
 
 export function initLogic(el) {
   host = el; lines = document.createElementNS(SVG, 'svg'); lines.setAttribute('class', 'lg-lines');
   world = h('div', { class: 'lg-world' }); world.append(lines);
-  area = h('div', { class: 'lg-area' }, world, h('div', { class: 'bd-bar' }, h('button', { class: 'btn lg-gbtn', title: 'Group the chosen steps (Ctrl G)', hidden: true, onclick: () => group() }, icon('group', 15), 'Group'), h('button', { class: 'btn', title: 'Add a working game or shop cart to the bottom of this page', onclick: starters }, icon('puzzle', 15), 'Ready-made'), iconBtn('maximize', 'Show everything (Ctrl 0)', () => fitLogic())));
-  side = h('div', { class: 'lg-side' }); host.append(side, area);
+  area = h('div', { class: 'lg-area' }, world, h('div', { class: 'bd-bar' }, h('button', { class: 'btn lg-go', title: 'Run the page beside its logic and watch each step', onclick: () => (live.on ? stopLive() : startLive()) }), h('button', { class: 'btn lg-check', hidden: true, onclick: (e) => faultList(e.currentTarget) }), h('button', { class: 'btn lg-gbtn', title: 'Group the chosen steps (Ctrl G)', hidden: true, onclick: () => group() }, icon('group', 15), 'Group'), h('button', { class: 'btn', title: 'Add a working game or shop cart to the bottom of this page', onclick: starters }, icon('puzzle', 15), 'Ready-made'), iconBtn('maximize', 'Show everything (Ctrl 0)', () => fitLogic())));
+  side = h('div', { class: 'lg-side' }); host.append(side, area); suggestNames();
+  initLive(host, { node: nodeAt, name: (id) => id && M.find(st.root(), id)?.name, paint: paintLive, show: goSee, follow, toggle: () => { const w = area.clientWidth, a = area.getBoundingClientRect(), all = [...cards.values()].every((c) => { const r = c.el.getBoundingClientRect(); return !r.width || (r.left >= a.left && r.right <= a.right && r.top >= a.top && r.bottom <= a.bottom); }); host.classList.toggle('live', live.on); goLabel(); if (!open) return; if (all) fitLogic(); else { view.x += (area.clientWidth - w) / 2; pan(); } } }); goLabel();
   area.addEventListener('pointerdown', (e) => {
     if (e.button > 1 || (e.target !== area && e.target !== world && e.target !== lines)) return;
     document.activeElement?.blur?.(); joining = null; choose([]);
@@ -37,14 +42,14 @@ export function initLogic(el) {
     const r = area.getBoundingClientRect(), z = clamp(view.z * (e.deltaY < 0 ? 1.12 : 1 / 1.12), 0.04, 2), k = z / view.z, x = e.clientX - r.left, y = e.clientY - r.top;
     view = { z, x: x - (x - view.x) * k, y: y - (y - view.y) * k }; pan();
   }, { passive: false });
-  st.on('doc', soon); st.on('page', () => { if (open) { sel.clear(); wire = null; wipe(); const s = side.querySelector('.scroll'); if (s) s.scrollTop = 0; look(); soon(); } });
+  st.on('doc', soon); st.on('page', () => { if (open) { sel.clear(); wire = null; wipe(); fresh = true; const s = side.querySelector('.scroll'); if (s) s.scrollTop = 0; look(); soon(); } });
   st.on('sel', () => { if (picking && state.sel.length) donePicking(state.sel.at(-1)); });
 }
 const look = () => { const was = views.get(st.page().id); if (was) view = was; else { view = { x: 60, y: 60, z: 1 }; requestAnimationFrame(() => fitLogic()); } views.set(st.page().id, view); };
 export function showLogic(on) {
   if (open === on) return; open = on; host.hidden = !on; $('#app').classList.toggle('boarding', on || !$('#board').hidden);
-  if (!on) { closePopover(); joining = null; untip(); writing.clear(); wipe(); return; }
-  query = ''; look(); draw();
+  if (!on) { stopLive(); closePopover(); joining = null; untip(); writing.clear(); wipe(); return; }
+  query = ''; fresh = true; look(); draw();
 }
 const wipe = () => { cards.forEach((c) => c.el.remove()); cards.clear(); frames.forEach((f) => f.el.remove()); frames.clear(); naming = null; };
 const soon = () => { if (open && !queued) queued = requestAnimationFrame(() => { queued = 0; if (open) draw(); }); };
@@ -56,14 +61,17 @@ function drawSide() {
   const fill = () => {
     const q = query.toLowerCase(), hit = (d) => !q || d.l.toLowerCase().includes(q) || d.say.toLowerCase().includes(q);
     list.replaceChildren(
-      ...(q ? [] : [h('h3', {}, 'Values'), h('div', { class: 'blist' }, l.vars.map((v) => h('div', { class: 'blk' }, h('button', { title: `Change ${v.name}`, onclick: () => valueDialog(v) }, icon({ number: 'hash', yesno: 'toggle-left', list: 'list', table: 'table-2', text: 'type' }[v.type] || 'type', 15), h('span', { class: 'grow clip' }, v.name), h('small', { class: 'clip' }, short(v.value))), iconBtn('x', `Delete ${v.name}`, () => dropValue(v), { size: 13 }))), h('button', { class: 'btn small', onclick: () => valueDialog() }, icon('plus', 14), 'New value')), ...(groups().length ? [h('h3', {}, 'Groups'), h('div', { class: 'lg-list' }, groups().map((g) => h('button', { class: 'lg-tile lg-gtile', style: tint(g), title: `Go to ${g.name}`, onclick: () => showGroup(g.id) }, h('i'), h('span', { class: 'grow clip' }, g.name), h('small', {}, members(g.id).length))))] : [])]),
-      ...GROUPS.flatMap(([g, label]) => { const items = Object.entries(NODES).filter(([, d]) => d.g === g && hit(d)); return items.length ? [h('h3', {}, label), h('div', { class: 'lg-list' }, items.map(([t, d]) => tile(t, d)), ...(g === 'own' ? mine().filter((n) => !q || shape(n).l.toLowerCase().includes(q)).map((n) => tile('code', shape(n), n.p)) : []))] : []; }));
+      ...(q ? [] : [h('h3', {}, 'Values'), h('div', { class: 'blist' }, l.vars.map((v) => h('div', { class: 'blk' }, h('button', { title: `Change ${v.name}`, onclick: () => valueDialog(v) }, icon({ number: 'hash', yesno: 'toggle-left', list: 'list', table: 'table-2', text: 'type' }[v.type] || 'type', 15), h('span', { class: 'grow clip' }, v.name), h('small', { class: 'clip', 'data-var': v.id }, live.vars[v.id] !== undefined ? short(live.vars[v.id]) : short(v.value))), iconBtn('x', `Delete ${v.name}`, () => dropValue(v), { size: 13 }))), h('button', { class: 'btn small', onclick: () => valueDialog() }, icon('plus', 14), 'New value')), ...(groups().length ? [h('h3', {}, 'Groups'), h('div', { class: 'lg-list' }, groups().map((g) => h('button', { class: 'lg-tile lg-gtile', style: tint(g), title: `Go to ${g.name}`, onclick: () => showGroup(g.id) }, h('i'), h('span', { class: 'grow clip' }, g.name), h('small', {}, members(g.id).length))))] : [])]),
+      ...GROUPS.flatMap(([g, label]) => { const items = Object.entries(NODES).filter(([t, d]) => d.g === g && hit(d) && (q || every() || COMMON.includes(t))); return items.length ? [h('h3', {}, label), h('div', { class: 'lg-list' }, items.map(([t, d]) => tile(t, d)), ...(g === 'own' ? mine().filter((n) => !q || shape(n).l.toLowerCase().includes(q)).map((n) => tile('code', shape(n), n.p)) : []))] : []; }));
+    if (!q) list.append(h('button', { class: 'btn small lg-every', onclick: () => { st.emit('pref', { allSteps: !every() }); drawSide(); } }, icon(every() ? 'chevron-up' : 'chevron-down', 14), every() ? 'Just the common steps' : `All ${Object.keys(NODES).length} steps`));
     if (!list.children.length) list.append(h('p', { class: 'hint pad' }, `No step called “${query}”. Add Custom code to write your own.`), h('div', { class: 'lg-list' }, tile('code', NODES.code)));
   };
   fill();
   side.replaceChildren(h('div', { class: 'ph' }, h('input', { class: 'in search', placeholder: 'Search steps', value: query, oninput: (e) => { query = e.target.value; fill(); } })), list);
   list.scrollTop = top; if (typing) { const i = side.querySelector('.search'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
 }
+// the ones most pages need. The rest are a click or a search away
+const COMMON = ['load', 'click', 'enter', 'every', 'if', 'wait', 'set', 'text', 'show', 'message', 'go', 'move', 'sound', 'code'], every = () => !!(state.prefs?.allSteps ?? state.prefs?.allSettings);
 const short = (v) => { const s = Array.isArray(v) && typeof v[0] === 'object' ? `${v.length} row${v.length === 1 ? '' : 's'}` : Array.isArray(v) ? v.join(', ') : v === true ? 'yes' : v === false ? 'no' : String(v ?? ''); return s.length > 18 ? `${s.slice(0, 17)}…` : s; };
 // custom steps already written in this project, to use again
 const mine = () => { const out = new Map(); for (const p of state.project.pages) for (const n of p.logic?.nodes || []) if (n.t === 'code' && n.p.shape && !n.p.err) out.set(n.p.code, n); return [...out.values()]; };
@@ -84,32 +92,7 @@ const tile = (t, d, p) => h('button', { class: `lg-tile is-${d.g}`, 'aria-descri
 } }, icon(d.i, 15), h('span', {}, d.l));
 
 // ---- values
-function valueDialog(v, then, first) {
-  const kind = select({ value: v?.type || first || 'text', options: KINDS, set: () => swap() }), name = h('input', { class: 'in', value: v?.name || '', placeholder: 'score', maxlength: 40 }), box = h('div', {});
-  let start = v?.value ?? '', keep = !!v?.keep, was = v?.type || 'text'; const cols = h('input', { class: 'in', value: (v?.cols || []).join(', '), placeholder: 'title, done' }), colBox = h('label', { class: 'field' }, 'Columns', cols, h('small', {}, 'Put a comma between them. Every row also gets an id.'));
-  const columns = () => [...new Set(cols.value.split(',').map((x) => x.replace(/[{}.]/g, '').trim()).filter((x) => x && x.toLowerCase() !== 'id'))].slice(0, 30);
-  // rows as text: one on each line, commas between
-  const asText = (rows, c) => rows.map((r) => c.map((k) => { const s = String(r[k] ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(', ')).join('\n');
-  const asRows = (t, c) => { const out = []; let row = [], cell = '', q = false; const end = () => { row.push(cell.trim()); cell = ''; }, line = () => { end(); if (row.some(Boolean)) out.push(row); row = []; }; for (let i = 0; i < t.length; i++) { const x = t[i]; if (q) { if (x === '"') { if (t[i + 1] === '"') { cell += x; i++; } else q = false; } else cell += x; } else if (x === '"' && !cell.trim()) { q = true; cell = ''; } else if (x === ',') end(); else if (x === '\n') line(); else cell += x; } line(); return out.map((r, i) => ({ id: v?.type === 'table' && v.value[i]?.id || uid(), ...Object.fromEntries(c.map((k, j) => [k, r[j] ?? ''])) })); };
-  const swap = () => {
-    const k = kind.value; colBox.hidden = k !== 'table'; if (was === 'table' && k !== 'table') start = ''; was = k;
-    if (k === 'table') { if (typeof start !== 'string' || !v || v.type === 'table') start = Array.isArray(start) && typeof start[0] !== 'string' ? asText(start, v?.cols || []) : ''; const i = h('textarea', { class: 'in', value: start, rows: 5, placeholder: 'One row on each line, with commas between', oninput: () => { start = i.value; } }); i.value = start; box.replaceChildren(i); return; }
-    if (k === 'yesno') { start = start === true || /^(yes|true|1)$/i.test(start); box.replaceChildren(select({ value: start ? 'yes' : 'no', options: [['yes', 'Yes'], ['no', 'No']], set: (x) => { start = x === 'yes'; } })); return; }
-    const say = Array.isArray(start) ? start.join('\n') : typeof start === 'boolean' ? '' : String(start);
-    const i = h(k === 'list' ? 'textarea' : 'input', { class: 'in', value: say, rows: k === 'list' ? 6 : undefined, placeholder: { list: 'One on each line', number: '0' }[k] || '', oninput: () => { start = i.value; } }); start = say; box.replaceChildren(i);
-  };
-  const keepBox = () => { const t = toggle({ value: keep, label: 'Remember between visits', set: (x) => { keep = x; t.replaceWith(keepBox()); } }); return t; };
-  swap();
-  dialog(v ? 'Change value' : 'New value', [h('label', { class: 'field' }, 'Name', name, h('small', {}, 'Write {name} in any text box to use it. {name as money} makes it look like $5.00.')), h('label', { class: 'field' }, 'Kind', kind), colBox, h('label', { class: 'field' }, 'Starts as', box), row('Remember it', keepBox())], [['Cancel', () => {}], [v ? 'Save' : 'Add', () => {
-    const n = name.value.replace(/[{}]/g, '').trim(); if (!n) { toast('Give it a name.'); return false; }
-    if (graph().vars.some((x) => x.id !== v?.id && x.name.toLowerCase() === n.toLowerCase())) { toast(`There is already a value called ${n}.`); return false; }
-    const isTable = kind.value === 'table', c = columns(); if (isTable && !c.length) { toast('Give the table at least one column.'); return false; }
-    const value = isTable ? asRows(String(start), c) : kind.value === 'list' ? String(start).split('\n').map((x) => x.trim()).filter(Boolean) : kind.value === 'number' ? Number(start) || 0 : start;
-    let made; edit((l) => {
-      if (v) { const x = l.vars.find((q) => q.id === v.id); if (x.name !== n) rename(l.nodes, x.name, n); made = Object.assign(x, { name: n, type: kind.value, value, keep }); if (isTable) x.cols = c; else delete x.cols; } else { made = { id: uid(), name: n, type: kind.value, value, keep, ...(isTable ? { cols: c } : {}) }; l.vars.push(made); }
-    }); then?.(made);
-  }, 'primary']]); name.focus(); name.select();
-}
+const valueDialog = (v, then, first) => openValue({ graph, edit, rename }, v, then, first);
 const rename = (nodes, from, to) => nodes.forEach((n) => { for (const [k, v] of Object.entries(n.p)) if (typeof v === 'string' && !['code', 'err'].includes(k)) n.p[k] = v.replace(/\{([^{}]+)\}/g, (all, x) => { const [, name, as = ''] = /^\s*(.+?)(\s+as\s+\w+)?\s*$/i.exec(x) || []; return name?.toLowerCase() === from.toLowerCase() ? `{${to}${as}}` : all; }); });
 const uses = (text, name) => { const t = String(text).toLowerCase(), k = `{${name.toLowerCase()}`; return t.includes(`${k}}`) || t.includes(`${k} as `); };
 function dropValue(v) {
@@ -120,24 +103,24 @@ function dropValue(v) {
 // ---- cards
 function draw() {
   const active = document.activeElement?.closest?.('.lg-card [data-f]'), key = active && [active.closest('.lg-card').dataset.id, active.dataset.f];
-  const l = graph(), bad = new Map(logicProblems(st.page(), (id) => id && M.find(st.root(), id)).map((b) => [b.id, b.text]));
+  const l = graph(), bad = new Map(), seen = new Map(); M.walk(st.root(), (n) => { seen.set(n.id, n); }); faults = logicProblems(st.page(), (id) => seen.get(id), state.project.pages); for (const b of faults) bad.set(b.id, [...(bad.get(b.id) || []), b]);
   cards.forEach((c, id) => { if (!l.nodes.some((n) => n.id === id)) { c.el.remove(); cards.delete(id); sel.delete(id); writing.delete(id); } });
-  const names = new Map(); M.walk(st.root(), (n) => { names.set(n.id, n.name); });
+  const names = new Map([...seen].map(([id, n]) => [id, n.name])), grown = [], told = [...new Set(l.nodes.filter((n) => n.t === 'named' && n.p.name).map((n) => n.p.name))];
   for (const n of l.nodes) {
     const d = shape(n); if (!d) continue;
-    const plugs = l.wires.filter((w) => w.to === n.id || w.from === n.id).map((w) => [w.from, w.port, w.to, w.into]), sig = JSON.stringify([n.t, writing.has(n.id) ? Object.entries(n.p).filter(([k]) => !['code', 'shape', 'err'].includes(k)) : n.p, plugs, writing.has(n.id) ? '' : bad.get(n.id), l.vars.map((v) => [v.id, v.name, v.type, v.cols]), d.f.filter((f) => f.t === 'el').map((f) => names.get(n.p[f.k])), state.project.pages.map((p) => p.name), writing.has(n.id)]);
+    const plugs = l.wires.filter((w) => w.to === n.id || w.from === n.id).map((w) => [w.from, w.port, w.to, w.into]), sig = JSON.stringify([n.t, writing.has(n.id) ? Object.entries(n.p).filter(([k]) => !['code', 'shape', 'err'].includes(k)) : n.p, plugs, writing.has(n.id) ? '' : bad.get(n.id), l.vars.map((v) => [v.id, v.name, v.type, v.cols]), d.f.filter((f) => f.t === 'el').map((f) => names.get(n.p[f.k])), state.project.pages.map((p) => p.name), writing.has(n.id), n.t === 'call' && told]);
     let c = cards.get(n.id);
-    if (!c || c.sig !== sig) { const el = card(n, d, l, bad.get(n.id), names); c ? c.el.replaceWith(el) : world.append(el); c = { el, sig }; cards.set(n.id, c); }
+    if (!c || c.sig !== sig) { const el = card(n, d, l, bad.get(n.id), names); c ? c.el.replaceWith(el) : world.append(el); if (c && !writing.has(n.id)) grown.push([n, c.h]); c = { el, sig, h: c?.h }; cards.set(n.id, c); }
     c.x = n.x; c.y = n.y; c.el.hidden = !!shutIn(n);
   }
-  drawGroups(names);
+  drawGroups(names); if (fresh) { fresh = false; unstack(); } else grown.forEach(([n, h]) => makeRoom(n, h)); cards.forEach((c, id) => { if (!c.el.hidden && !writing.has(id)) c.h ??= c.el.offsetHeight; });
   if (key) { const f = cards.get(key[0])?.el.querySelector(`[data-f="${key[1]}"]`); if (f && !f.contains(document.activeElement)) (f.matches('input,select,textarea,button') ? f : f.querySelector('input,select,textarea,button'))?.focus({ preventScroll: true }); }
-  drawSide(); area.classList.toggle('none', !l.nodes.length);
-  area.querySelector('.lg-empty')?.remove(); if (!l.nodes.length) area.append(h('div', { class: 'lg-empty' }, h('strong', {}, 'Make this page do something'), h('p', {}, 'Drag in a step from the left, then pull a line from its dot to the next one. Or add something ready-made. It comes with its own section, so you can try it straight away.'), h('div', {}, STARTERS.map((s) => h('button', { class: 'btn', onclick: () => useStarter(s) }, icon(s.icon, 15), s.name)))));
-  place();
+  drawSide(); faultButton(); area.classList.toggle('none', !l.nodes.length); if (live.on && !l.nodes.length) stopLive();
+  area.querySelector('.lg-empty')?.remove(); if (!l.nodes.length) area.append(h('div', { class: 'lg-empty' }, h('strong', {}, 'Make this page do something'), h('p', {}, 'The easy way is to choose something on your page and say what it does. Webby puts the steps here for you.'), h('div', {}, h('button', { class: 'btn primary', onclick: () => st.emit('does') }, icon('mouse-pointer-click', 15), 'Start from the page')), h('p', {}, 'Or add something ready-made, with its own section to try straight away.'), [EVERYDAY, STARTERS].map((l) => h('div', {}, l.map((s) => h('button', { class: 'btn', onclick: () => useStarter(s) }, icon(s.icon, 15), s.name))))));
+  place(); if (live.on) paintLive();
 }
-function card(n, d, l, problem, names) {
-  const id = n.id, put = (k, v, key) => edit((g) => { const x = g.nodes.find((q) => q.id === id); if (x) x.p[k] = v; }, key);
+function card(n, d, l, problems = [], names) {
+  const id = n.id, put = (k, v, key) => edit((g) => { const x = g.nodes.find((q) => q.id === id); if (!x) return; if (x.t === 'named' && k === 'name') retell(g, x, v); x.p[k] = v; }, key);
   const into = (k) => l.wires.find((w) => w.to === id && w.into === k), used = (p) => l.wires.some((w) => w.from === id && w.port === p);
   const port = (dir, kind, k, label, on) => h('button', { class: `lg-pt p${dir} ${kind} ${on ? 'on' : ''}`, title: `${label}${dir === 'out' ? ': drag to connect' : ''}`, 'aria-label': `${d.l}, ${label}`, 'data-port': k, 'data-dir': dir, 'data-kind': kind, 'data-f': `${dir}-${k}`, onpointerdown: (e) => { if (!e.button) { e.stopPropagation(); pull(e, id, k, dir, kind); } }, onkeydown: (e) => { if (['Enter', ' '].includes(e.key)) { e.preventDefault(); e.stopPropagation(); join(id, k, dir, kind); } } });
   const field = (f) => {
@@ -147,15 +130,24 @@ function card(n, d, l, problem, names) {
     else if (f.t === 'color') c = color({ value: v, set: (x) => put(f.k, x, `${id}:${f.k}`), clear: false });
     else if (f.t === 'page') c = select({ value: v, options: [['again', 'Start this page again'], ...state.project.pages.map((p) => [`page:${p.id}`, p.name]), ['url', 'A web address']], set: (x) => put(f.k, x) });
     else if (f.t === 'var') c = select({ value: v && l.vars.some((x) => x.id === v) ? v : '', ph: 'Choose…', options: [...l.vars.filter((x) => !f.kind || x.type === f.kind).map((x) => [x.id, x.name]), ['+', f.kind ? 'New table…' : 'New value…']], set: (x) => { if (x !== '+') return put(f.k, x); cards.get(id).sig = ''; soon(); valueDialog(null, (made) => put(f.k, made.id), f.kind); } });
+    else if (f.t === 'cases') c = chips(String(v ?? ''), (x) => put(f.k, x));
+    else if (f.t === 'told') { const all = [...new Map(l.nodes.filter((x) => x.t === 'named' && x.p.name).map((x) => [x.p.name.trim().toLowerCase(), x.p.name])).values()], hit = all.find((x) => x.trim().toLowerCase() === String(v).trim().toLowerCase()); c = select({ value: hit || v, ph: 'Choose…', options: [...(v && !hit ? [[v, `${v} (missing)`]] : []), ...all.map((x) => [x, x]), ['\n', 'New steps…']], set: (x) => (x === '\n' ? newTold(id) : put(f.k, x)) }); }
     else if (f.t === 'col') { const cs = l.vars.find((x) => x.id === n.p.var)?.cols || []; c = select({ value: v, options: [...(f.none ? [['', f.none]] : []), ...(f.any ? [['*', f.any]] : []), ...(f.none ? [] : [['id', 'id']]), ...cs.map((x) => [x, x]), ...(v && v !== '*' && v !== 'id' && !cs.includes(v) ? [[v, `${v} (gone)`]] : [])], set: (x) => put(f.k, x) }); }
     else c = h('button', { class: `in lg-el ${names.get(v) ? '' : 'dimtext'}`, onclick: (e) => elementMenu(e.currentTarget, (x) => put(f.k, x), !!f.ph && v) }, h('span', { class: 'clip' }, names.get(v) || f.ph || 'Choose…'), icon('chevron-down', 13));
-    (c.matches('.lg-file') ? c.firstChild : c).dataset.f = f.k; if (name) (c.matches('input,select,button') ? c : c.querySelector('input,select,button') || c).setAttribute('aria-label', name);
-    return h('div', { class: `lg-row ${name ? '' : 'bare'}` }, f.t === 'val' ? port('in', 'val', f.k, name || 'Value', !!w) : null, name ? h('span', { class: 'lg-lb' }, name) : null, c);
+    (c.matches('.lg-file') ? c.firstChild : c.matches('.lg-chips') ? c.lastChild : c).dataset.f = f.k; if (name) (c.matches('input,select,button') ? c : c.querySelector('input,select,button') || c).setAttribute('aria-label', name);
+    const wrong = problems.find((b) => b.k === f.k);
+    return h('div', { class: `lg-row ${name ? '' : 'bare'} ${wrong ? 'wrong' : ''}`, title: wrong?.text, 'data-row': f.k }, f.t === 'val' ? port('in', 'val', f.k, name || 'Value', !!w) : null, name ? h('span', { class: 'lg-lb' }, name) : null, c);
   };
-  const outs = (list, kind) => list.map(([k, label]) => h('div', { class: `lg-out ${kind}` }, h('span', {}, label), port('out', kind, k, label, used(k))));
+  const outs = (list, kind) => list.map(([k, label]) => h('div', { class: `lg-out ${kind}`, 'data-gives': kind === 'val' ? k : undefined }, h('span', {}, label), port('out', kind, k, label, used(k))));
   return h('div', { class: `lg-card is-${d.g} ${sel.has(id) ? 'on' : ''} ${writing.has(id) ? 'wide' : ''}`, 'data-id': id, role: 'group', 'aria-label': d.l, tabIndex: 0, onpointerdown: (e) => lift(e, id), onfocus: (e) => { if (e.target === e.currentTarget && !sel.has(id) && e.currentTarget.matches(':focus-visible')) choose([id]); } },
-    h('header', {}, d.takes ? port('in', 'flow', 'in', 'Start here', !!into('in')) : null, h('span', { class: 'lg-ic', ...hints(d) }, icon(d.i, 15)), h('strong', {}, d.l), n.t === 'code' && !writing.has(id) ? iconBtn('pencil', 'Change the code', () => openStep(id), { size: 13 }) : null, problem ? h('span', { class: 'lg-bad', title: problem }, icon('triangle-alert', 14)) : null),
+    h('header', {}, d.takes ? port('in', 'flow', 'in', 'Start here', !!into('in')) : null, h('span', { class: 'lg-ic', ...hints(d) }, icon(d.i, 15)), h('strong', {}, d.l), n.t === 'code' && !writing.has(id) ? iconBtn('pencil', 'Change the code', () => openStep(id), { size: 13 }) : null, problems.length ? h('span', { class: `lg-bad ${problems.every((b) => b.soft) ? 'soft' : ''}`, title: problems.map((b) => b.text).join('\n') }, icon(problems.every((b) => b.soft) ? 'info' : 'triangle-alert', 14)) : null),
     writing.has(id) ? writing.get(id).el : null, visible(n).map(field), outs(d.out, 'flow'), outs(d.gives, 'val'));
+}
+// a short list written as tags
+function chips(v, set) {
+  const all = v.split(',').map((x) => x.trim()).filter(Boolean), add = (t) => { const got = t.split(',').map((x) => x.trim()).filter((x, i, l) => x && l.indexOf(x) === i && !all.some((y) => y.toLowerCase() === x.toLowerCase())); if (got.length) set([...all, ...got].join(', ')); };
+  const i = h('input', { 'data-f': 'cases', placeholder: 'Add…', 'aria-label': 'Add something it could be', onkeydown: (e) => { if (['Enter', ','].includes(e.key)) { e.preventDefault(); const t = i.value; i.value = ''; add(t); } else if (e.key === 'Backspace' && !i.value && all.length) { e.preventDefault(); set(all.slice(0, -1).join(', ')); } }, onchange: () => { const t = i.value; i.value = ''; add(t); } });
+  return h('div', { class: 'in lg-chips' }, all.map((x) => h('span', {}, x, h('button', { title: `Remove ${x}`, 'aria-label': `Remove ${x}`, onclick: () => set(all.filter((y) => y !== x).join(', ')) }, icon('x', 11)))), i);
 }
 // ---- writing a step in code: the card opens up, and folds away again when it's done
 const writing = new Map();
@@ -187,20 +179,20 @@ const codeHelp = (at) => popover(at, h('div', { class: 'lg-help' }, ...[
   ['More than one way out', 'Pick a way by name. You can hand on values too.', "return go('Found', { name })"],
   ['Waiting for something', 'Put async in front of function, then use await.', 'async function getPrice(item)'],
 ].flatMap(([t, b, c]) => [h('strong', {}, t), h('p', {}, b), h('code', {}, c)])), { width: 330 });
-function elementMenu(at, set, clear) {
+export function elementMenu(at, set, clear, from) {
   const list = h('div', { class: 'scrolly lg-els' });
   const fill = (q = '') => { const out = []; const go = (n, deep) => (n.children || []).forEach((c) => { if (!q || c.name.toLowerCase().includes(q)) out.push(h('button', { style: { paddingLeft: `${9 + (q ? 0 : deep * 12)}px` }, onclick: () => { closePopover(); set(c.id); } }, icon(M.TYPES[c.type]?.icon || 'square', 14), h('span', { class: 'clip' }, c.name))); go(c, deep + 1); }); go(st.root(), 0); list.replaceChildren(...out); };
   fill();
-  popover(at, [h('div', { class: 'menu' }, h('button', { onclick: () => { closePopover(); pickOnPage(set); } }, icon('mouse-pointer-click', 15), 'Point at it on the page'), clear ? h('button', { onclick: () => { closePopover(); set(''); } }, icon('x', 15), 'None') : null), h('input', { class: 'in', placeholder: 'Search layers', oninput: (e) => fill(e.target.value.trim().toLowerCase()) }), list], { width: 250 });
+  popover(at, [h('div', { class: 'menu' }, h('button', { onclick: () => { closePopover(); pickOnPage(set, from); } }, icon('mouse-pointer-click', 15), 'Point at it on the page'), from && from !== st.root() ? h('button', { onclick: () => { closePopover(); set(from.id); } }, icon('scan', 15), 'This element') : null, clear ? h('button', { onclick: () => { closePopover(); set(''); } }, icon('x', 15), 'None') : null), h('input', { class: 'in', placeholder: 'Search layers', oninput: (e) => fill(e.target.value.trim().toLowerCase()) }), list], { width: 250 });
 }
 let banner;
-function pickOnPage(set) {
-  picking = set; st.emit('logic', false); st.select([]);
+function pickOnPage(set, from) {
+  picking = set; back = from && from.id; if (!from) st.emit('logic', false); st.select([]);
   banner = h('div', { class: 'lg-pick', role: 'status' }, icon('mouse-pointer-click', 15), 'Click the element on the page', h('button', { class: 'btn small', onclick: () => cancelPick() }, 'Cancel')); document.body.append(banner);
 }
-function donePicking(id) { const set = picking; picking = null; banner?.remove(); if (id) set(id); st.emit('logic', true); }
+function donePicking(id) { const set = picking, to = back; picking = back = null; banner?.remove(); if (id) set(id); if (!to) return st.emit('logic', true); setTimeout(() => st.select(to === st.root().id ? [] : to)); }
 export function cancelPick() { if (!picking) return false; donePicking(null); return true; }
-export function dropPick() { picking = null; banner?.remove(); }
+export function dropPick() { picking = back = null; banner?.remove(); }
 
 // ---- moving and choosing
 function choose(ids) { sel = new Set(ids); wire = null; cards.forEach((c, id) => c.el.classList.toggle('on', sel.has(id))); lightGroups(); wires(); }
@@ -233,6 +225,83 @@ function fitTo(l) {
   if (!l.length) return; const x0 = Math.min(...l.map((c) => c.x)), y0 = Math.min(...l.map((c) => c.y)), x1 = Math.max(...l.map((c) => c.x + c.w)), y1 = Math.max(...l.map((c) => c.y + c.h)), W = area.clientWidth, H = area.clientHeight - 60;
   const z = clamp(Math.min((W - 80) / (x1 - x0), (H - 60) / (y1 - y0)), 0.04, 1); view = { z, x: (W - (x1 - x0) * z) / 2 - x0 * z, y: (H - (y1 - y0) * z) / 2 + 10 - y0 * z }; place();
 }
+
+// ---- keeping steps off each other
+// steps can get taller, by a choice made in them or by a newer Webby. The ones underneath move down
+const boxOf = (n) => { const c = cards.get(n.id); return !c || c.el.hidden || writing.has(n.id) ? null : { n, x: n.x, w: c.el.offsetWidth, h: c.el.offsetHeight }; };
+function unstack() {
+  const all = graph().nodes.map(boxOf).filter(Boolean).sort((a, b) => a.n.y - b.n.y);
+  for (let i = 0; i < all.length; i++) { const a = all[i]; for (const b of all.slice(i + 1)) if (Math.abs(a.x - b.x) < a.w && b.n.y > a.n.y + 20 && b.n.y < a.n.y + a.h) moveTo(b, a.n.y + a.h + 20); all.sort((p, q) => p.n.y - q.n.y); }
+}
+function makeRoom(n, was) {
+  const a = boxOf(n), c = cards.get(n.id); if (!a) return; c.h = a.h; if (!was || a.h <= was) return;
+  const from = n.y + was, others = graph().nodes.map(boxOf).filter((b) => b && b.n !== n && Math.abs(a.x - b.x) < a.w && b.n.y >= from).sort((p, q) => p.n.y - q.n.y); let end = n.y + a.h;
+  for (const b of others) { if (b.n.y >= end) break; moveTo(b, end + 20); end = b.n.y + b.h; }
+}
+const moveTo = (b, y) => { b.n.y = Math.round(y); const c = cards.get(b.n.id); if (c) c.y = b.n.y; };
+
+// ---- what's wrong, and putting it right
+function faultButton() {
+  const b = area.querySelector('.lg-check'), hard = faults.filter((f) => !f.soft).length, all = faults.length; b.hidden = !all; b.classList.toggle('hard', hard > 0);
+  b.replaceChildren(icon(hard ? 'triangle-alert' : 'info', 15), hard ? `${hard} to fix` : `${all} to look at`); b.title = 'Show what might not work';
+}
+function faultList(at) {
+  const rows = [...faults].sort((a, b) => !!a.soft - !!b.soft);
+  const left = leftovers(graph(), goneNow());
+  popover(at, h('div', { class: 'scrolly lg-faults' }, left.nodes.size ? h('div', { class: 'lg-left' }, h('span', { class: 'grow' }, `${steps(left)} here ${left.nodes.size === 1 ? 'was' : 'were'} for something you deleted.`), h('button', { class: 'btn small', onclick: () => { closePopover(); clearLeftovers(); } }, 'Remove')) : null, rows.map((f) => h('div', { class: f.soft ? 'soft' : '' }, h('button', { class: 'grow', onclick: () => { closePopover(); showNode(f.id); } }, icon(f.soft ? 'info' : 'triangle-alert', 14), h('span', {}, f.text)), f.fix ? h('button', { class: 'btn small', onclick: () => { closePopover(); edit((l) => { const n = l.nodes.find((x) => x.id === f.id); if (n) n.p[f.k] = f.put; }); toast(`Changed to ${f.fix}.`, ['Undo', st.doUndo]); } }, `Use ${f.fix}`) : null))), { width: 360 });
+}
+const goneNow = () => { const here = new Set(); M.walk(st.root(), (n) => { here.add(n.id); }); return (id) => !here.has(id); }, steps = (l) => `${l.nodes.size} step${l.nodes.size === 1 ? '' : 's'}`;
+function clearLeftovers() { const left = leftovers(graph(), goneNow()); if (!left.nodes.size) return; edit((l) => dropLeftovers(l, left)); toast(`Removed ${steps(left)}${left.vars.size ? ` and ${left.vars.size} value${left.vars.size === 1 ? '' : 's'}` : ''}.`, ['Undo', st.doUndo]); }
+// after something's deleted: offer to take the steps that were for it too
+export function offerLeftovers(ids, name) { const had = new Set(ids), left = leftovers(graph(), (id) => had.has(id)); if (left.nodes.size) toast(`${name} deleted. ${steps(left)} in Logic ${left.nodes.size === 1 ? 'was' : 'were'} only for it.`, ['Remove them too', clearLeftovers]); }
+// renaming a "When told to" step takes its Tells with it
+function retell(l, x, to) { const was = String(x.p.name || '').trim().toLowerCase(); if (!was || !to.trim() || l.nodes.some((n) => n !== x && n.t === 'named' && String(n.p.name).trim().toLowerCase() === was)) return; l.nodes.forEach((n) => { if (n.t === 'call' && String(n.p.name).trim().toLowerCase() === was) n.p.name = to; }); }
+function newTold(id) {
+  const l = graph(), from = nodeAt(id); let name = 'new steps'; for (let i = 2; l.nodes.some((n) => n.t === 'named' && n.p.name === name); i++) name = `new steps ${i}`;
+  let y = from.y + (cards.get(id)?.el.offsetHeight || 120) + 60; while (l.nodes.some((n) => Math.abs(n.x - from.x) < 230 && n.y < y + 120 && n.y + (cards.get(n.id)?.el.offsetHeight || 120) > y)) y += 60;
+  const made = uid(); edit((g) => { g.nodes.push({ id: made, t: 'named', x: from.x, y, p: { name } }); g.nodes.find((n) => n.id === id).p.name = name; });
+  requestAnimationFrame(() => requestAnimationFrame(() => { choose([made]); cardIntoView(made); const i = cards.get(made)?.el.querySelector('input'); i?.focus(); i?.select(); }));
+}
+// typing { in a box offers the values there are
+function suggestNames() {
+  let box, input, list = [], on = 0; const shut = () => { box?.remove(); box = input = null; };
+  const look = () => {
+    const at = input.selectionStart, m = /\{([^{}]*)$/.exec(input.value.slice(0, at)); if (!m) return shut(); const way = /^\s*(.+?)\s+as\s+(\w*)$/i.exec(m[1]), q = (way ? way[2] : m[1]).trim().toLowerCase();
+    const all = way ? WAYS.map(([w, l]) => ({ put: `${way[1]} as ${w}`, l: w, s: l })) : graph().vars.map((v) => ({ put: v.name, l: v.name, s: short(live.vars[v.id] ?? v.value) }));
+    list = all.filter((x) => x.l.toLowerCase().includes(q)).sort((a, b) => b.l.toLowerCase().startsWith(q) - a.l.toLowerCase().startsWith(q)).slice(0, 8); if (!list.length) return box?.remove();
+    on = clamp(on, 0, list.length - 1); box?.remove(); box = document.body.appendChild(h('div', { class: 'lg-names', role: 'listbox' }, list.map((x, i) => h('button', { class: i === on ? 'on' : '', role: 'option', tabIndex: -1, 'aria-selected': String(i === on), onpointerdown: (e) => { e.preventDefault(); take(x); } }, h('span', { class: 'grow clip' }, x.l), h('small', { class: 'clip' }, x.s)))));
+    const r = input.getBoundingClientRect(), b = box.getBoundingClientRect(); Object.assign(box.style, { left: `${Math.min(r.left, innerWidth - b.width - 8)}px`, top: `${r.bottom + b.height + 8 > innerHeight ? r.top - b.height - 4 : r.bottom + 4}px` });
+  };
+  const take = (x) => {
+    const i = input, at = i.selectionStart, from = i.value.lastIndexOf('{', at - 1), after = i.value.slice(at).replace(/^[^{}]*\}/, ''); i.value = `${i.value.slice(0, from)}{${x.put}}${after}`; const end = from + x.put.length + 2; i.setSelectionRange(end, end); shut();
+    let told = false; i.addEventListener('change', () => { told = true; }, { once: true }); i.addEventListener('blur', () => { if (!told) i.dispatchEvent(new Event('change')); }, { once: true });
+  };
+  area.addEventListener('input', (e) => { const n = nodeAt(e.target.closest?.('.lg-card')?.dataset.id), f = n && visible(n).find((x) => x.k === e.target.dataset.f); if (f?.t !== 'val') return shut(); if (input !== e.target) on = 0; input = e.target; look(); });
+  area.addEventListener('keydown', (e) => {
+    if (!box?.isConnected || e.target !== input) return; const d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (d) on = (on + d + list.length) % list.length; else if (['Enter', 'Tab'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); return take(list[on]); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return shut(); } else return;
+    e.preventDefault(); e.stopPropagation(); look();
+  }, true);
+  area.addEventListener('focusout', (e) => { if (e.target === input) shut(); }); area.addEventListener('wheel', () => shut(), { passive: true });
+}
+
+// ---- the running page, drawn over the steps
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const goLabel = () => { const b = area.querySelector('.lg-go'); b.replaceChildren(icon(live.on ? 'square' : 'play', 14), live.on ? 'Stop' : 'Run'); b.classList.toggle('primary', !live.on); };
+function paintLive(now) {
+  if (!open) return; const flash = (e, frames, ms) => { if (e && !calm.matches) e.animate(frames, { duration: ms, easing: 'ease-out' }); };
+  for (const n of graph().nodes) {
+    const c = cards.get(n.id); if (!c) continue; const err = live.errs[n.id]; c.el.classList.toggle('went', live.on && live.trail.steps.has(n.id)); c.el.classList.toggle('next', live.on && live.at === n.id); c.el.classList.toggle('broke', !!err); err ? c.el.setAttribute('data-err', err) : c.el.removeAttribute('data-err');
+    c.el.querySelectorAll('[data-gives]').forEach((r) => { const v = live.vals[`${n.id} ${r.dataset.gives}`]; v === undefined ? r.removeAttribute('data-now') : r.setAttribute('data-now', v === '' ? 'empty' : v); });
+    if (now?.steps.has(n.id) && !c.el.hidden) flash(c.el, [{ outline: '3px solid var(--go)', outlineOffset: '3px' }, { outline: '3px solid transparent', outlineOffset: '3px' }], 700);
+  }
+  frames.forEach((f, id) => { const g = f.el.classList.contains('shut') && members(id); f.el.classList.toggle('next', !!g && g.some((n) => n.id === live.at)); if (g && now && g.some((n) => now.steps.has(n.id))) flash(f.el, [{ outline: '3px solid var(--go)' }, { outline: '3px solid transparent' }], 700); });
+  paths.forEach((p, k) => { p.classList.toggle('went', live.on && live.trail.wires.has(k)); if (now?.wires.has(k)) flash(p, [{ strokeWidth: '6px', stroke: 'var(--go)' }, {}], 700); });
+  const at = new Map(graph().vars.map((v) => [v.id, v])); side.querySelectorAll('[data-var]').forEach((s) => { const id = s.dataset.var, v = live.vars[id]; s.textContent = short(v ?? at.get(id)?.value); if (now?.vars.includes(id)) flash(s, [{ color: 'var(--go)' }, {}], 900); });
+}
+// bring a step into view without opening its group
+function goSee(id) { const n = nodeAt(id); if (!n) return; const g = shutIn(n); if (g) return fitTo([frames.get(g.id).box]); const c = cards.get(id), z = Math.max(view.z, 0.8); view = { z, x: area.clientWidth * 0.3 - c.x * z, y: area.clientHeight * 0.3 - c.y * z }; place(); }
+function follow(id) { const n = nodeAt(id), e = n && (shutIn(n) ? frames.get(n.g)?.el : cards.get(id)?.el); if (!e) return; const a = area.getBoundingClientRect(), r = e.getBoundingClientRect(); if (view.z < 0.5 || r.left < a.left + 10 || r.right > a.right - 10 || r.top < a.top + 10 || r.bottom > a.bottom - 60) goSee(id); }
 
 // ---- groups: a named frame round some steps, which can fold up into one card
 const TINTS = { blue: '#3b82f6', green: '#2f9e63', yellow: '#c98a00', red: '#d9485f', purple: '#8a5cf0', grey: '#7a808a' };
@@ -313,15 +382,29 @@ const groupUnder = (x, y) => groups().find((g) => { const b = !g.shut && frames.
 const spot = (id, k, dir) => { const n = nodeAt(id), f = n && shutIn(n), p = f ? frames.get(f.id)?.el.querySelector(`.p${dir}[data-dot="${id} ${k}"]`) : cards.get(id)?.el.querySelector(`.lg-pt.p${dir}[data-port="${k}"]`); if (!p) return null; const a = p.getBoundingClientRect(); return toWorld(a.left + a.width / 2, a.top + a.height / 2); };
 const curve = ([x1, y1], [x2, y2]) => { const b = Math.max(36, Math.min(160, Math.abs(x2 - x1) * 0.5 + (x2 < x1 ? 40 : 0))); return `M${x1} ${y1} C${x1 + b} ${y1} ${x2 - b} ${y2} ${x2} ${y2}`; };
 function wires(extra) {
-  const home = new Map(graph().nodes.map((n) => [n.id, shutIn(n)?.id]));
+  const home = new Map(graph().nodes.map((n) => [n.id, shutIn(n)?.id])), turns = forks(); paths.clear();
   lines.replaceChildren(...graph().wires.flatMap((w, i) => {
     if (home.get(w.from) && home.get(w.from) === home.get(w.to)) return [];
     const a = spot(w.from, w.port, 'out'), b = spot(w.to, w.into, 'in'); if (!a || !b) return [];
     const d = curve(a, b), on = wire === i, kind = w.into === 'in' ? 'flow' : 'val', lit = sel.has(w.from) || sel.has(w.to);
     const hit = document.createElementNS(SVG, 'path'), p = document.createElementNS(SVG, 'path'); hit.setAttribute('d', d); hit.setAttribute('class', 'hit'); p.setAttribute('d', d); p.setAttribute('class', `${kind} ${on ? 'on' : ''} ${lit ? 'lit' : ''}`);
-    hit.addEventListener('pointerdown', (e) => { if (e.button) return; e.stopPropagation(); e.preventDefault(); document.activeElement?.blur?.(); choose([]); wire = i; wires(); }); return [p, hit];
+    hit.addEventListener('pointerdown', (e) => { if (e.button) return; e.stopPropagation(); e.preventDefault(); document.activeElement?.blur?.(); choose([]); wire = i; wires(); });
+    const key = `${w.from} ${w.port} ${w.to} ${w.into}`; paths.set(key, p); if (live.on && live.trail.wires.has(key)) p.classList.add('went'); const nth = turns.get(i); return nth ? [p, hit, turnMark(i, nth, a, b)] : [p, hit];
   }));
   if (extra) { const p = document.createElementNS(SVG, 'path'); p.setAttribute('d', extra); p.setAttribute('class', 'loose'); lines.append(p); }
+}
+const paths = new Map();
+// a dot that leads to several steps runs them one after another, so each line says when its turn is
+function forks() { const by = new Map(), out = new Map(), l = graph(); inOrder([...l.wires], l).forEach((w) => { if (w.into !== 'in') return; const k = `${w.from} ${w.port}`; by.set(k, [...(by.get(k) || []), l.wires.indexOf(w)]); }); for (const all of by.values()) if (all.length > 1) all.forEach((i, n) => out.set(i, [n + 1, all])); return out; }
+const NTH = ['', '1st', '2nd', '3rd'], nthOf = (n) => NTH[n] || `${n}th`;
+function turnMark(i, [n, all], [x1, y1], [x2, y2]) {
+  const g = document.createElementNS(SVG, 'g'), c = document.createElementNS(SVG, 'circle'), t = document.createElementNS(SVG, 'text'), say = document.createElementNS(SVG, 'title');
+  g.setAttribute('class', 'turn'); g.setAttribute('transform', `translate(${x1 + (x2 - x1) * 0.72} ${y1 + (y2 - y1) * 0.8})`); c.setAttribute('r', 9); t.setAttribute('y', 4); t.textContent = n; say.textContent = `Runs ${nthOf(n)}. Click to change`; g.append(say, c, t);
+  g.addEventListener('pointerdown', (e) => { if (e.button) return; e.stopPropagation(); e.preventDefault(); menu({ x: e.clientX, y: e.clientY }, all.map((_, k) => [`Run ${nthOf(k + 1)}`, () => setTurn(i, k), { on: k === n - 1 }])); }); return g;
+}
+function setTurn(i, to) {
+  const l = graph(), all = forks().get(i)?.[1].map((k) => l.wires[k]), w = l.wires[i]; if (!all) return; all.splice(all.indexOf(w), 1); all.splice(to, 0, w); const ids = all.map((x) => JSON.stringify(x));
+  edit((g) => { const mine = g.wires.filter((x) => ids.includes(JSON.stringify(x))).sort((a, b) => ids.indexOf(JSON.stringify(a)) - ids.indexOf(JSON.stringify(b))); g.wires = g.wires.map((x) => (ids.includes(JSON.stringify(x)) ? mine.shift() : x)); });
 }
 const reaches = (from, to) => { const l = graph(), seen = new Set(); const go = (id) => id === to || (!seen.has(id) && !!seen.add(id) && l.wires.some((w) => w.from === id && w.into !== 'in' && go(w.to))); return go(from); };
 function connect(from, port, to, into) {
@@ -373,14 +456,14 @@ function addMenu(cx, cy, link) {
   const fill = (q = '') => list.replaceChildren(...GROUPS.flatMap(([g]) => Object.entries(NODES).filter(([, d]) => d.g === g && suits(d, link) && d.l.toLowerCase().includes(q))).map(([t, d]) => h('button', { class: `lg-tile is-${d.g}`, ...hints(d), onclick: () => { closePopover(); untip(); add(t, link?.dir === 'in' ? x - 240 : x, y - 20, link); } }, icon(d.i, 15), h('span', {}, d.l))));
   fill(); popover({ x: cx, y: cy }, [h('input', { class: 'in', placeholder: 'Search steps', oninput: (e) => fill(e.target.value.trim().toLowerCase()), onkeydown: (e) => { if (e.key === 'Enter') list.querySelector('button')?.click(); } }), list], { width: 230, onclose: () => { untip(); if (open) wires(); } }).querySelector('input').focus();
 }
-const starters = (e) => menu(e.currentTarget, STARTERS.map((s) => [s.name, () => useStarter(s), { icon: s.icon }]));
+const starters = (e) => menu(e.currentTarget, [EVERYDAY, STARTERS].flatMap((l, i) => [...(i ? ['-'] : []), ...l.map((s) => [s.name, () => useStarter(s), { icon: s.icon }])]));
 function useStarter(s) {
-  const made = s.make(), pr = state.project;
+  const made = s.make(), pr = state.project; inOrder(made.wires, made); fresh = true;
   edit((l) => {
     const ids = {}, r = st.root(); M.adopt(pr, made.section, { ids }); const foot = r.children.at(-1)?.tag === 'footer' ? r.children.length - 1 : r.children.length; r.children.splice(foot, 0, made.section);
     merge(l, { vars: made.vars, nodes: made.nodes, wires: made.wires, groups: made.groups }, ids, true);
   });
-  requestAnimationFrame(() => requestAnimationFrame(() => fitLogic())); toast('Added to the bottom of your page, with its steps here.', ['Try it', () => st.emit('try', made.section)]);
+  requestAnimationFrame(() => requestAnimationFrame(() => fitLogic())); toast(s.note || 'Added to the bottom of your page, with its steps here.', ['Try it', () => st.emit('try', made.section)]);
 }
 // put another graph in, without clashing names
 function merge(l, from, ids = {}, below, dx = 0, dy = 0) {
@@ -399,15 +482,16 @@ function merge(l, from, ids = {}, below, dx = 0, dy = 0) {
   const gid = {}; (g.groups || []).forEach((x) => { gid[x.id] = uid(); (l.groups ||= []).push({ ...x, id: gid[x.id] }); }); g.nodes.forEach((n) => setGroup(n, gid[n.g] || (l.groups?.some((x) => x.id === n.g) ? n.g : '')));
   l.nodes.push(...g.nodes); l.wires.push(...g.wires.map((w) => ({ ...w, from: nid[w.from], to: nid[w.to] }))); return g.nodes.map((n) => n.id);
 }
-function copy() { const l = graph(); if (!sel.size) return; const nodes = l.nodes.filter((n) => sel.has(n.id)), t = JSON.stringify(nodes).toLowerCase(); clip = clone({ nodes, groups: groups().filter((g) => members(g.id).every((n) => sel.has(n.id))), wires: l.wires.filter((w) => sel.has(w.from) && sel.has(w.to)), vars: l.vars.filter((v) => t.includes(v.id.toLowerCase()) || uses(t, v.name)) }); clip.times = 0; }
+function copy() { const l = graph(); if (!sel.size) return; const nodes = l.nodes.filter((n) => sel.has(n.id)), t = JSON.stringify(nodes).toLowerCase(); clip = clone({ nodes, groups: groups().filter((g) => members(g.id).every((n) => sel.has(n.id))), wires: inOrder([...l.wires], l).filter((w) => sel.has(w.from) && sel.has(w.to)), vars: l.vars.filter((v) => t.includes(v.id.toLowerCase()) || uses(t, v.name)) }); clip.times = 0; }
 function paste() { if (!clip) return; let ids; const k = 30 * ++clip.times; edit((l) => { ids = merge(l, clip, {}, false, k, k); }); draw(); choose(ids); }
 function unplug() { edit((l) => { l.wires = l.wires.filter((w) => !sel.has(w.from) && !sel.has(w.to)); }); }
 function remove() { if (wire !== null) { const i = wire; wire = null; return edit((l) => { l.wires.splice(i, 1); }); } if (sel.size) edit((l) => { l.nodes = l.nodes.filter((n) => !sel.has(n.id)); l.wires = l.wires.filter((w) => !sel.has(w.from) && !sel.has(w.to)); }); }
 export function logicKey(k, c, shift) {
+  if (c && k === 'enter') { live.on ? stopLive() : graph().nodes.length && startLive(); return true; } if (k === 'f8' && live.on) { pauseLive(); return true; } if (k === 'f10' && live.on) { nextStep(); return true; }
   if (c) { const f = { c: copy, v: paste, d: () => { copy(); paste(); }, x: () => { copy(); remove(); }, a: () => choose(cards.keys()), g: () => (shift ? ungroup() : group()), 0: fitLogic }[k]; if (f) f(); return !!f; }
   if (k === 'delete' || k === 'backspace') { remove(); return true; }
   if (k === 'escape') { if (joining || sel.size || wire !== null) { joining = null; document.querySelectorAll('.lg-pt.aim').forEach((p) => p.classList.remove('aim')); choose([]); } else st.emit('logic', false); return true; }
   const d = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k]; if (!d || !sel.size) return false;
   const n = shift ? 40 : 8; edit((l) => l.nodes.forEach((q) => { if (sel.has(q.id)) { q.x += d[0] * n; q.y += d[1] * n; } }), `nudge:${[...sel]}`); return true;
 }
-export function showNode(id) { const f = nodeAt(id) && shutIn(nodeAt(id)); if (f) { fold(f.id, false); draw(); } requestAnimationFrame(() => { const c = cards.get(id); if (!c) return; view = { z: 1, x: area.clientWidth / 2 - c.x - 110, y: area.clientHeight / 3 - c.y }; place(); choose([id]); }); }
+export function showNode(id) { if (!nodeAt(id)) return; const f = nodeAt(id) && shutIn(nodeAt(id)); if (f) { fold(f.id, false); draw(); } requestAnimationFrame(() => { const c = cards.get(id); if (!c) return; view = { z: 1, x: area.clientWidth / 2 - c.x - 110, y: area.clientHeight / 3 - c.y }; place(); choose([id]); }); }

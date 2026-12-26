@@ -94,3 +94,29 @@ function tapGame() {
   return { ...g, section: Sec('Tap game', [time, pts, btn, bestT]) };
 }
 export const STARTERS = [{ key: 'word', name: 'Word game', icon: 'spell-check', make: wordGame }, { key: 'shop', name: 'Shop cart', icon: 'shopping-cart', make: shop }, { key: 'quiz', name: 'Quiz', icon: 'circle-question-mark', make: quiz }, { key: 'number', name: 'Guess the number', icon: 'hash', make: guessNumber }, { key: 'tap', name: 'Tap game', icon: 'timer', make: tapGame }];
+
+// ---- small everyday things
+const Small = (name, html, css = '', x = {}) => B(name, html, 'background:var(--surface);color:var(--ink);' + css, x), Para = (html) => T('Text', html, 'color:var(--muted)');
+function menuBit() {
+  const g = plan(), btn = B('Menu button', 'Menu'), link = (t) => N('text', t, 'padding:12px 14px;border-radius:8px;font-size:18px;color:var(--ink)', { tag: 'a', html: t, attrs: { href: '#' }, hover: 'background:var(--surface)' }), list = Box('Menu', 'display:grid;gap:4px;width:min(100%, 320px);padding:10px;border:1px solid var(--line);border-radius:14px;background:var(--bg)', ['Home', 'About', 'Contact'].map(link), { away: true });
+  g.go(g.at(0, 0, 'click', { el: btn.id }), g.at(1, 0, 'show', { el: list.id, op: 'flip' })); return { ...g, section: Sec('Menu that opens', [btn, list]) };
+}
+function popupBit() {
+  const g = plan(), open = B('Open button', 'Tell me more'), close = Small('Close button', 'Close', 'justify-self:start'), card = Box('Pop-up card', 'display:grid;gap:16px;width:min(100%, 520px);padding:32px;border-radius:18px;background:var(--bg)', [H('Pop-up title', 'A little more', 'font-size:32px;text-align:left'), Para('Put anything you like in here.'), close], { attrs: { role: 'dialog', 'aria-label': 'A little more' } });
+  const pop = Box('Pop-up', 'display:none;position:fixed;inset:0;z-index:50;background:rgb(0 0 0 / .55);padding:24px;overflow:auto', [card], { css: '&.is-shown { display: grid; place-items: center; }' });
+  g.go(g.at(0, 0, 'click', { el: open.id }), g.at(1, 0, 'show', { el: pop.id })); g.go(g.at(0, 5, 'click', { el: close.id }), g.at(1, 5, 'show', { el: pop.id, op: 'hide' })); g.go(g.at(0, 10, 'key', { key: 'Escape' }), g.at(1, 10, 'show', { el: pop.id, op: 'hide' }));
+  return { ...g, section: Sec('Pop-up', [H('Title', 'Something to say'), open, pop]) };
+}
+function tabsBit() {
+  const g = plan(), names = ['Overview', 'Details', 'Support'], btns = names.map((t, i) => Small(`${t} tab`, t, '', { css: '&.is-active { background: var(--accent); color: var(--on-accent); }', ...(i ? {} : { classes: ['is-active'] }) })), panes = names.map((t, i) => Box(t, 'display:grid;gap:12px;width:min(100%, 560px);text-align:center', [H(`${t} title`, t, 'font-size:32px'), Para(`What goes under ${t}.`)], i ? { away: true } : {}));
+  btns.forEach((b, i) => g.go(g.at(0, i * 5, 'click', { el: b.id }), g.at(1, i * 5, 'class', { el: b.id, op: 'only', v: 'is-active' }), g.at(2, i * 5, 'show', { el: panes[i].id }), ...panes.filter((_, k) => k !== i).map((p, k) => g.at(3 + k, i * 5, 'show', { el: p.id, op: 'hide' })))); return { ...g, section: Sec('Tabs', [Box('Tab buttons', 'display:flex;flex-wrap:wrap;justify-content:center;gap:8px', btns), ...panes]) };
+}
+function counterBit() {
+  const g = plan(), out = H('Count', '0'), less = Small('Less', '−', '', { attrs: { 'aria-label': 'One less' } }), more = B('More', '+', '', { attrs: { 'aria-label': 'One more' } }), n = g.value('count', 'number', 0);
+  [[more, 'add'], [less, 'sub']].forEach(([b, op], i) => g.go(g.at(0, i * 5, 'click', { el: b.id }), g.at(1, i * 5, 'set', { var: n, op, v: '1' }), g.at(2, i * 5, 'text', { el: out.id, v: '{count}' }))); return { ...g, section: Sec('Counter', [out, Box('Buttons', 'display:flex;gap:10px', [less, more])]) };
+}
+function thanksBit() {
+  const g = plan(), form = N('form', 'Form', 'display:grid;gap:12px;width:min(100%, 420px)', { children: [Field('Your name', { type: 'text', name: 'name', placeholder: 'Your name', required: true }), Field('Email', { type: 'email', name: 'email', placeholder: 'you@example.com', required: true }), B('Send', 'Send', '', { attrs: { type: 'submit' } })] }), thanks = Box('Thank you', 'display:grid;gap:8px;padding:28px;border-radius:16px;background:var(--surface);text-align:center', [H('Thank you title', 'Thank you!', 'font-size:32px'), Para('We’ll be in touch soon.')], { away: true, attrs: { role: 'status' } });
+  g.go(g.at(0, 0, 'enter', { el: form.id }), g.at(1, 0, 'show', { el: form.id, op: 'hide' }), g.at(2, 0, 'show', { el: thanks.id })); return { ...g, section: Sec('Thank-you message', [H('Title', 'Say hello'), form, thanks]) };
+}
+export const EVERYDAY = [{ key: 'menu', name: 'Menu that opens', icon: 'menu', make: menuBit }, { key: 'popup', name: 'Pop-up', icon: 'app-window', make: popupBit }, { key: 'tabs', name: 'Tabs', icon: 'panel-top', make: tabsBit }, { key: 'counter', name: 'Counter', icon: 'circle-plus', make: counterBit }, { key: 'thanks', name: 'Thank-you message', icon: 'circle-check', make: thanksBit, note: 'Added to the bottom of your page. It says thank you, but doesn’t send the answers anywhere yet.' }];

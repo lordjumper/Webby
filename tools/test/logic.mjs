@@ -18,7 +18,7 @@ try {
   await a.key('l', 'KeyL', 76, 2); await sleep(300); ok('Ctrl L opens the logic editor', await a.ev(`!document.querySelector('#logic').hidden&&!!document.querySelector('.lg-empty')`)); await a.shot('empty.png');
 
   // make a counter by hand
-  await click('New value'); await a.ev(`const i=document.querySelector('.dialog input');i.value='score';const s=document.querySelector('.dialog select');s.value='number';s.dispatchEvent(new Event('change'));return 1`); await click('Add', '.dialog footer button');
+  await click('New value'); await a.ev(`const i=document.querySelector('.dialog input');i.value='score';document.querySelector('.dialog [data-kind=number]').click();return 1`); await click('Add', '.dialog footer button');
   ok('a value can be made', (await logic()).vars[0]?.type === 'number', await logic());
   const area = await a.ev(`const r=document.querySelector('.lg-area').getBoundingClientRect();return [r.left,r.top,r.width,r.height]`), tile = (t) => a.byText(t, '.lg-side .lg-tile');
   await a.drag(...await tile('When clicked'), area[0] + 60, area[1] + 80); await sleep(200); ok('a step can be dragged in', (await logic()).nodes[0]?.t === 'click');
@@ -38,9 +38,10 @@ try {
   ok('nothing is left to warn about', await a.ev(`const L=await import('./js/logic-nodes.js');return L.logicProblems(st.page(),id=>id&&M.find(st.root(),id)).length===0`));
 
   // a table is made in the editor, and its columns show up in the steps that use it
-  await click('New value'); await a.ev(`const d=document.querySelector('.dialog'),i=d.querySelectorAll('input');i[0].value='jobs';const s=d.querySelector('select');s.value='table';s.dispatchEvent(new Event('change'));const c=[...d.querySelectorAll('input')].find(x=>x.placeholder==='title, done');c.value='title, done, id, title';const t=d.querySelector('textarea');t.value='"Milk, eggs",no\\nSay ""hi"",yes';t.dispatchEvent(new Event('input'));return 1`); await click('Add', '.dialog footer button'); const tv = (await logic()).vars.at(-1);
+  await click('New value'); await a.ev(`const d=document.querySelector('.dialog'),i=d.querySelectorAll('input');i[0].value='jobs';d.querySelector('[data-kind=table]').click();const put=(e,v)=>{e.value=v;e.dispatchEvent(new Event('input'))};put(d.querySelector('.sh-col input'),'title');d.querySelector('[title="Add a column"]').click();put(d.querySelectorAll('.sh-col input')[1],'done');const t=d.querySelector('.sh-row textarea'),data=new DataTransfer();data.setData('text/plain','"Milk, eggs",no\\nSay ""hi"",yes');t.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));return 1`); await click('Add', '.dialog footer button'); const tv = (await logic()).vars.at(-1);
   ok('a table can be made', tv.type === 'table' && J(tv.cols) === '["title","done"]' && tv.value.length === 2 && tv.value[0].title === 'Milk, eggs' && tv.value[0].done === 'no' && tv.value[0].id && tv.value[0].id !== tv.value[1].id, tv);
   await a.ev(`const b=[...document.querySelectorAll('.lg-side .blk button')].find(x=>x.textContent.startsWith('jobs'));b.click();return 1`); await click('Save', '.dialog footer button'); ok('saving it again changes nothing', J((await logic()).vars.at(-1)) === J(tv), (await logic()).vars.at(-1));
+  ok('less common steps are tucked away', !await tile('Add a row')); await a.ev(`document.querySelector('.lg-every').click();return 1`); await sleep(150);
   await a.drag(...await tile('Add a row'), area[0] + 120, area[1] + 420); await sleep(250); const nr = (await logic()).nodes.at(-1); ok('a new row has a box for each column', nr.t === 'addrow' && nr.p.var === tv.id && await a.ev(`const c=document.querySelector('.lg-card[data-id="${nr.id}"]');return !!c.querySelector('[data-f=c_title]')&&!!c.querySelector('[data-f=c_done]')`), nr);
   await a.key('Delete', 'Delete', 46); await sleep(150); await a.ev(`st.commit(()=>{const l=st.page().logic;l.vars=l.vars.filter(v=>v.name!=='jobs')});return 1`); await sleep(150);
 
