@@ -6,6 +6,8 @@ import { call } from './host.js';
 import { insertDrag, reveal } from './canvas.js';
 import { picture } from './board.js';
 import { dialog, confirmBox, iconBtn, menu, toast } from './controls.js';
+import { kindOf, makePack, installPack, readStarter } from './packs.js';
+import { within } from './logic-own.js';
 const { state } = st;
 
 let items = null;
@@ -13,6 +15,15 @@ const changed = new Set();
 export const onLibrary = (fn) => changed.add(fn);
 const set = (list) => { items = list; changed.forEach((f) => f()); };
 export const loadLibrary = async () => set(await call('library.list').catch(() => []));
+export const savedSteps = () => (items || []).filter((x) => x.kind === 'step'), savedStarters = () => (items || []).filter((x) => x.kind === 'starter');
+export async function install(files, args) { if (!items) await loadLibrary(); await installPack(items, (list, folder) => { shut.delete(`m:${folder}`); set(list); toast(`${folder} is in your library.`, state.project ? ['Show', () => st.emit('library')] : undefined); }, files, args); }
+export async function pack_(folder) { if (!items) await loadLibrary(); makePack(items, folder); }
+// every file of the project that some text mentions. A 3D model brings the ones beside it
+function filesIn(text, assets, extra = []) {
+  const files = new Set([...text.matchAll(/assets\/[^"'()\\]+/g)].map((m) => m[0]).concat(extra).filter((f) => assets.some((a) => a.path === f)));
+  [...files].forEach((f) => { const dir = /^assets\/models\/.+\//.exec(f)?.[0]; if (dir) assets.forEach((a) => a.path.startsWith(dir) && files.add(a.path)); });
+  return [...files];
+}
 
 const rulesFor = (css, names, frames) => {
   const s = new CSSStyleSheet(); try { s.replaceSync(css); } catch { return ''; }
@@ -38,9 +49,7 @@ export function pack(node, project, page, assets = state.assets) {
   }
   const text = JSON.stringify(n) + css, fonts = project.fonts.filter((f) => text.includes(f.family));
   const lives = new Set(); M.walk(n, (x) => { if (x.live) lives.add(`live/${x.live.dir}`); });
-  const files = new Set([...text.matchAll(/assets\/[^"'()\\]+/g)].map((m) => m[0]).concat(fonts.map((f) => f.file)).filter((f) => assets.some((a) => a.path === f)));
-  [...files].forEach((f) => { const dir = /^assets\/models\/.+\//.exec(f)?.[0]; if (dir) assets.forEach((a) => a.path.startsWith(dir) && files.add(a.path)); });
-  return { item: { node: n, css, fonts }, files: [...files, ...lives] };
+  return { item: { node: n, css, fonts }, files: [...filesIn(text, assets, fonts.map((f) => f.file)), ...lives] };
 }
 
 const folders = () => [...new Set((items || []).map((x) => x.group || '').filter(Boolean))].sort((a, b) => a.localeCompare(b));
@@ -51,14 +60,45 @@ export async function saveToLibrary() {
   const n = st.primary(), i = h('input', { class: 'in', value: n.name, maxlength: 80 }), [folder, list] = folderField(lastFolder);
   dialog('Save to my library', [h('label', { class: 'field' }, 'Name', i, h('small', {}, 'It stays on this PC with its pictures and fonts. Find it in Library, in every project.')), h('label', { class: 'field' }, 'Folder', folder), list], [['Cancel', () => {}], ['Save', async () => {
     const p = pack(n, state.project, st.page()); lastFolder = p.item.group = folder.value.trim();
-    try { set(await call('library.save', { name: i.value.trim() || n.name, ...p })); toast('Saved to My components.', ['Show', () => st.emit('library')]); } catch (e) { toast(e.message); return false; }
+    try { set(await call('library.save', { name: i.value.trim() || n.name, ...p })); toast('Saved to your library.', ['Show', () => st.emit('library')]); } catch (e) { toast(e.message); return false; }
   }, 'primary']]); i.select();
 }
+
+// one of your own Logic steps, with the ones inside it
+export async function keepStep(id) {
+  if (!items) await loadLibrary();
+  const pr = state.project, need = within(pr.steps || [], id), def = clone(pr.steps.find((s) => s.id === id)), more = clone(pr.steps.filter((s) => s.id !== id && need.has(s.id))), was = savedSteps().filter((x) => x.step.id === id), pages = new Set(pr.pages.map((p) => p.id));
+  // another project has other pages
+  for (const s of [def, ...more]) for (const n of s.nodes) if (n.t === 'go' && pages.has(n.p.to)) n.p.to = 'again';
+  const i = h('input', { class: 'in', value: def.name, maxlength: 80 }), [folder, list] = folderField(was[0]?.group ?? lastFolder);
+  dialog('Save to my library', [h('label', { class: 'field' }, 'Name', i, h('small', {}, was.length ? 'This takes the place of the one you saved before. Projects already using it stay as they are.' : 'Find it in Logic, under Your own, in every project.')), h('label', { class: 'field' }, 'Folder', folder), list], [['Cancel', () => {}], ['Save', async () => {
+    const name = i.value.trim() || def.name; def.name = name.slice(0, 40); lastFolder = folder.value.trim();
+    try { set(await call('library.saveMany', { items: [{ name, item: { kind: 'step', step: def, more, group: lastFolder }, files: filesIn(JSON.stringify([def, more]), state.assets) }], replace: was.map((x) => x.id) })); toast('Saved to your library.', ['Show', () => st.emit('library')]); } catch (e) { toast(e.message); return false; }
+  }, 'primary']]); i.select();
+}
+// what to add to this project so a saved step works in it. Steps it already has stay as they are
+export async function bringStep(x) {
+  let list = clone([x.step, ...(x.more || [])]);
+  if (x.files?.length) { const { map, assets } = await call('library.use', { id: x.id }); state.assets = assets; st.emit('assets'); list = JSON.parse(Object.entries(map).reduce((s, [a, b]) => s.replaceAll(a, b), JSON.stringify(list))); }
+  return list;
+}
+// the whole project, to start others from. What ties it to one site stays behind
+export async function saveStarter() {
+  if (!items) await loadLibrary();
+  const pr = clone(state.project), i = h('input', { class: 'in', value: pr.name, maxlength: 80 }), [folder, list] = folderField(lastFolder);
+  Object.assign(pr, { url: '', redirects: undefined }); if (pr.data) Object.assign(pr.data, { supabase: { url: '', key: '' }, widgets: {}, turnstile: '', ...(pr.data.auth ? { auth: { ...pr.data.auth, issuer: '' } } : {}) });
+  const colour = (k) => pr.theme.colors.find((c) => c.key === k)?.value || '';
+  dialog('Save as a starter', [h('p', { class: 'hint' }, 'A starter is a copy of this whole project. Pick it on the start screen to begin a new one from it.'), h('label', { class: 'field' }, 'Name', i), h('label', { class: 'field' }, 'Folder', folder), list, h('p', { class: 'hint' }, 'Its web address, redirects, Supabase details and visitor counters stay behind. The words, pictures and forms come along, so look those over before you share it.')], [['Cancel', () => {}], ['Save', async () => {
+    const name = i.value.trim() || pr.name, text = JSON.stringify({ ...pr, name }), lives = new Set(); pr.pages.forEach((p) => M.walk(p.root, (n) => { if (n.live) lives.add(`live/${n.live.dir}`); })); lastFolder = folder.value.trim();
+    try { set(await call('library.save', { name, item: { kind: 'starter', project: text, group: lastFolder, look: { bg: colour('bg'), ink: colour('ink'), accent: colour('accent') } }, files: [...filesIn(text, state.assets), ...lives] })); toast('Saved. Find it on the start screen.'); } catch (e) { toast(e.message); return false; }
+  }, 'primary']]); i.select();
+}
+export const starterProject = async (x, name) => readStarter(await call('library.starter', { id: x.id }), name);
 
 // every linked component at once, in folders named after the page each one is on
 export async function saveAllLinked() {
   if (!items) await loadLibrary();
-  const pr = state.project, many = pr.pages.length > 1, all = homes().map(({ def, page }) => { const group = many && page ? page.name : pr.name, was = items.filter((x) => x.name === def.name && (x.group || '') === group); return { def, page, group, was, on: !was.length }; });
+  const pr = state.project, many = pr.pages.length > 1, all = homes().map(({ def, page }) => { const group = many && page ? page.name : pr.name, was = items.filter((x) => !x.kind && x.name === def.name && (x.group || '') === group); return { def, page, group, was, on: !was.length }; });
   const list = h('div', { class: 'imp-pages lib-pick' }), count = h('span', { class: 'grow dimtext' });
   const say = () => { const k = all.filter((x) => x.on); count.textContent = `${k.length} of ${all.length} chosen${k.some((x) => x.was.length) ? ', and saved ones get replaced' : ''}`; };
   const fill = () => { let last; list.replaceChildren(...all.flatMap((x) => [x.group !== last ? h('h3', {}, last = x.group) : null, h('label', {}, h('input', { type: 'checkbox', checked: x.on, onchange: (e) => { x.on = e.target.checked; say(); } }), h('span', { class: 'grow clip' }, x.def.name), x.was.length ? h('small', {}, 'already saved') : null)]).filter(Boolean)); say(); };
@@ -110,13 +150,13 @@ export function libraryPanel() {
   };
   const item = (name, ic, title, make, bring, look, tools, extra) => h('div', { class: 'blk', onpointerenter: (e) => peek(e, look), onpointerleave: unpeek }, h('button', { title, onpointerdown: (e) => { unpeek(); if (e.button === 0) insertDrag(e, name, ic, make, bring); }, onkeydown: async (e) => { if (e.key !== 'Enter') return; unpeek(); const n = make(); await bring?.(n); const m = st.insertSmart(n); setTimeout(() => reveal(m.id), 60); } }, icon(ic, 16), h('span', { class: 'grow clip' }, name), extra), tools);
   const askFolder = (title, value, then) => { const [i, l] = folderField(value); dialog(title, [h('label', { class: 'field' }, 'Folder', i), l], [['Cancel', () => {}], ['Move', async () => { set(await call('library.move', { ids: then, group: i.value.trim() })); }, 'primary']]); i.select(); };
-  const more = (x) => (e) => { unpeek(); menu(e.currentTarget, [['Rename', () => { const i = h('input', { class: 'in', value: x.name, maxlength: 80 }); dialog('Rename component', h('label', { class: 'field' }, 'Name', i), [['Cancel', () => {}], ['Rename', async () => { set(await call('library.rename', { id: x.id, name: i.value.trim() || x.name })); }, 'primary']]); i.select(); }], ['Move to folder…', () => askFolder(`Move ${x.name}`, x.group || '', [x.id])],
-    ['Delete', async () => { if (await confirmBox('Delete component', `“${x.name}” leaves your library and moves to the Recycle Bin. Copies already on your pages stay.`, 'Delete', true)) set(await call('library.remove', { id: x.id })); }, { danger: true }]]); };
-  const whole = (name, list) => iconBtn('ellipsis', `More for ${name}`, (e) => menu(e.currentTarget, [['Rename folder…', () => askFolder(`Rename ${name}`, name, list.map((x) => x.id))], ['Delete folder', async () => { if (await confirmBox('Delete folder', `${name} and the ${list.length} component${list.length > 1 ? 's' : ''} in it move to the Recycle Bin. Copies already on your pages stay.`, 'Delete', true)) set(await call('library.removeMany', { ids: list.map((x) => x.id) })); }, { danger: true }]]), { size: 14 });
+  const say = (x) => kindOf(x)[1].toLowerCase(), more = (x) => (e) => { unpeek(); menu(e.currentTarget, [['Rename', () => { const i = h('input', { class: 'in', value: x.name, maxlength: 80 }); dialog(`Rename ${say(x)}`, h('label', { class: 'field' }, 'Name', i), [['Cancel', () => {}], ['Rename', async () => { set(await call('library.rename', { id: x.id, name: i.value.trim() || x.name })); }, 'primary']]); i.select(); }], ['Move to folder…', () => askFolder(`Move ${x.name}`, x.group || '', [x.id])],
+    ['Delete', async () => { if (await confirmBox(`Delete ${say(x)}`, `“${x.name}” leaves your library and moves to the Recycle Bin. ${x.kind === 'starter' ? 'Projects you made from it stay.' : x.kind ? 'Projects already using it stay as they are.' : 'Copies already on your pages stay.'}`, 'Delete', true)) set(await call('library.remove', { id: x.id })); }, { danger: true }]]); };
+  const whole = (name, list) => iconBtn('ellipsis', `More for ${name}`, (e) => menu(e.currentTarget, [['Rename folder…', () => askFolder(`Rename ${name}`, name, list.map((x) => x.id))], ['Make a pack from it…', () => pack_(name)], ['Delete folder', async () => { if (await confirmBox('Delete folder', `${name} and the ${list.length} thing${list.length > 1 ? 's' : ''} in it move to the Recycle Bin. Copies already on your pages stay.`, 'Delete', true)) set(await call('library.removeMany', { ids: list.map((x) => x.id) })); }, { danger: true }]]), { size: 14 });
   const fill = () => {
     unpeek(); const q = query.trim().toLowerCase(), hit = (n, g = '') => !q || n.toLowerCase().includes(q) || g.toLowerCase().includes(q), pr = state.project, out = [];
-    const mine = (items || []).filter((x) => hit(x.name, x.group)), row = (x) => item(x.name, 'component', `Drag ${x.name} onto the page, or press Enter to add it`, () => clone(x.node), (n) => bringIn(x, n), () => ({ node: clone(x.node), css: x.css }), iconBtn('ellipsis', `More for ${x.name}`, more(x), { size: 14 }));
-    if (mine.length) { out.push(h('h3', {}, 'My components')); const loose = mine.filter((x) => !x.group); if (loose.length) out.push(h('div', { class: 'blist' }, loose.map(row))); for (const f of folders()) { const l = mine.filter((x) => x.group === f); if (l.length) out.push(...folder(`m:${f}`, f, l.length, l.map(row), whole(f, l))); } }
+    const mine = (items || []).filter((x) => hit(x.name, x.group)), row = (x) => (x.kind ? h('div', { class: 'blk' }, h('button', { title: x.kind === 'step' ? `Use ${x.name} in Logic` : `Start a new project from ${x.name}`, onclick: () => st.emit(x.kind === 'step' ? 'usestep' : 'starter', x) }, icon(kindOf(x)[0], 16), h('span', { class: 'grow clip' }, x.name), h('small', {}, kindOf(x)[1])), iconBtn('ellipsis', `More for ${x.name}`, more(x), { size: 14 })) : item(x.name, 'component', `Drag ${x.name} onto the page, or press Enter to add it`, () => clone(x.node), (n) => bringIn(x, n), () => ({ node: clone(x.node), css: x.css }), iconBtn('ellipsis', `More for ${x.name}`, more(x), { size: 14 })));
+    if (mine.length) { out.push(h('h3', {}, 'My library')); const loose = mine.filter((x) => !x.group); if (loose.length) out.push(h('div', { class: 'blist' }, loose.map(row))); for (const f of folders()) { const l = mine.filter((x) => x.group === f); if (l.length) out.push(...folder(`m:${f}`, f, l.length, l.map(row), whole(f, l))); } }
     const linked = homes().filter((x) => hit(x.def.name, x.page?.name)), many = new Set(homes().map((x) => x.page?.id)).size > 1;
     const link = ({ def: c, uses }) => item(c.name, 'link', 'Every copy stays the same. Drag one onto the page.', () => C.instance(pr, c.id), undefined, () => ({ node: C.instance(pr, c.id), css: st.page().css }), iconBtn('x', `Remove ${c.name}`, async () => { if (await confirmBox('Remove linked component', `“${c.name}” leaves this list. The copies stay on your pages, but no longer change together.`, 'Remove')) { st.commit(() => C.removeDef(state.project, c.id)); fill(); } }, { size: 13 }), h('small', {}, uses));
     if (linked.length) {
@@ -128,5 +168,5 @@ export function libraryPanel() {
     body.replaceChildren(...out.filter(Boolean));
   };
   fill();
-  return [h('div', { class: 'ph' }, h('input', { class: 'in search', placeholder: 'Search your components', value: query, oninput: (e) => { query = e.target.value; fill(); } })), body];
+  return [h('div', { class: 'ph' }, h('input', { class: 'in search', placeholder: 'Search your library', value: query, oninput: (e) => { query = e.target.value; fill(); } }), iconBtn('package', 'Packs: share part of your library', (e) => menu(e.currentTarget, [['Install a pack…', () => install(), { icon: 'package-open' }], ['Make a pack…', () => pack_(), { icon: 'package-plus' }], '-', ['Save this project as a starter…', saveStarter, { icon: 'layout-template' }]]))), body];
 }

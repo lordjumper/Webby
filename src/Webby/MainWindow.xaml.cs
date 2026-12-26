@@ -70,6 +70,7 @@ public partial class MainWindow : Window
 
         // virtual host mappings don't apply to pages that are already loaded
         core.AddWebResourceRequestedFilter($"https://{ProjectHost}/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+        core.AddWebResourceRequestedFilter($"https://{Plugins.Host}/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += ServeProjectFile;
 
         core.WebMessageReceived += OnMessage;
@@ -86,7 +87,7 @@ public partial class MainWindow : Window
         core.Navigate($"https://{AppHost}/index.html");
     }
 
-    // a second lock on copied pages; the first is the policy in live.html, which stops requests before they are made
+    // a second lock on copied pages and plugins; the first is the policy in live.html and plugin.html, which stops requests before they are made
     private static void Watch(CoreWebView2Frame frame)
     {
         var copied = false;
@@ -95,7 +96,7 @@ public partial class MainWindow : Window
         frame.NavigationStarting += (_, e) =>
         {
             var live = Uri.TryCreate(e.Uri, UriKind.Absolute, out var u) && u.Host == ProjectHost && System.Text.RegularExpressions.Regex.IsMatch(u.AbsolutePath, "^/(~[0-9]+/)?live/");
-            if (live) copied = true;
+            if (live || (u?.Host == Plugins.Host && !copied)) copied = true;
             else if (copied && e.Uri != "about:blank") e.Cancel = true;
         };
     }
@@ -104,6 +105,12 @@ public partial class MainWindow : Window
     {
         var env = Web.CoreWebView2.Environment;
         const string cors = "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n";
+        if (Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var asked) && asked.Host == Plugins.Host)
+        {
+            var (body, rules) = _bridge.Plugins.Serve(Uri.UnescapeDataString(asked.AbsolutePath));
+            e.Response = env.CreateWebResourceResponse(body, body is null ? 404 : 200, body is null ? "Not Found" : "OK", rules);
+            return;
+        }
         try
         {
             var file = _bridge.ProjectAsset(Uri.UnescapeDataString(new Uri(e.Request.Uri).AbsolutePath));

@@ -4,9 +4,9 @@ const gently = (p) => { try { setPriority(p.pid, constants.priority.PRIORITY_BEL
 import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export async function launch(tmp, { port = 9333, open, exe } = {}) {
+export async function launch(tmp, { port = 9333, open, exe, env } = {}) {
   mkdirSync(tmp, { recursive: true });
-  const app = gently(spawn(resolve(exe || process.env.WEBBY_EXE || 'src/Webby/bin/Debug/net10.0-windows/win-x64/Webby.exe'), open ? [open] : [], { env: { ...process.env, WEBBY_DATA_DIR: join(tmp, 'data'), WEBBY_TEST: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=* --mute-audio --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` } }));
+  const app = gently(spawn(resolve(exe || process.env.WEBBY_EXE || 'src/Webby/bin/Debug/net10.0-windows/win-x64/Webby.exe'), open ? [open] : [], { env: { ...process.env, WEBBY_DATA_DIR: join(tmp, 'data'), WEBBY_TEST: '1', ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=* --mute-audio --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` } }));
   let target;
   for (let i = 0; i < 60 && !target; i++) { await sleep(250); try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.url.includes('app.webby.example/index.html')); } catch { } }
   if (!target) { app.kill(); throw new Error('App did not start'); }

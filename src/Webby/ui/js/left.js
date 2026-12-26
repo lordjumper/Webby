@@ -10,6 +10,7 @@ import { call, PROJECT_URL } from './host.js';
 import { fileName } from './output.js';
 import { retarget } from './logic-nodes.js';
 import { otherLook } from './look.js';
+import { pluginButtons } from './plugins.js';
 import { libraryPanel, libraryHits, setLibraryQuery, onLibrary, loadLibrary } from './library.js';
 const { state, root } = st;
 
@@ -54,6 +55,7 @@ export function initLeft(el, rail) {
   st.on('doc', () => draw((k, at) => k !== 'insert' && !at.contains(document.activeElement?.closest?.('input'))));
   st.on('sel', () => { if (shows('layers')) { state.sel.forEach((id) => M.pathTo(root(), id).slice(0, -1).forEach((n) => shut.delete(n.id))); draw((k) => k === 'layers'); document.querySelector('.ly.on')?.scrollIntoView({ block: 'nearest' }); } });
   onLibrary(() => draw((k) => k === 'library')); loadLibrary();
+  st.on('plugins', () => draw((k) => k === 'insert'));
   for (const k of ['library', 'data']) st.on(k, () => { if (dockedAt(k)) return draw((x) => x === k); tab = k; drawRail(); draw(); });
   st.on('assets', () => draw((k) => k === 'assets')); st.on('page', () => draw());
 }
@@ -76,12 +78,13 @@ function insert() {
   const fill = () => {
     const f = (l) => !query || l.toLowerCase().includes(query.toLowerCase());
     const groups = ELEMENTS.map((g) => [g.group, g.items.filter((i) => f(i[1]) || f(g.group))]).filter((g) => g[1].length);
-    const blocks = BLOCKS.filter((b) => f(b[1])), hits = query ? libraryHits(f) : 0;
+    const blocks = BLOCKS.filter((b) => f(b[1])), hits = query ? libraryHits(f) : 0, extra = pluginButtons('insert').filter((b) => f(b.label));
     list.replaceChildren(
       ...(query && hits ? [h('button', { class: 'lib-hits', onclick: () => { setLibraryQuery(query); st.emit('library'); } }, icon('component', 15), h('span', { class: 'grow' }, `${hits} more in your library`), icon('chevron-right', 14))] : []),
       ...groups.flatMap(([g, items]) => [h('h3', {}, g), h('div', { class: 'tiles' }, items.map(tile))]),
       ...(blocks.length ? [h('h3', {}, 'Ready-made sections'), h('div', { class: 'blist' }, blocks.map(([key, label]) => h('div', { class: 'blk' }, h('button', { onpointerdown: (e) => { if (e.button === 0) insertDrag(e, label, 'panels-top-left', () => make(key)); } }, icon('panels-top-left', 16), label))))] : []),
-      ...(!groups.length && !blocks.length && !hits ? [h('p', { class: 'hint pad' }, `Nothing called “${query}”.`)] : []));
+      ...(extra.length ? [h('h3', {}, 'From your plugins'), h('div', { class: 'blist' }, extra.map((b) => h('div', { class: 'blk' }, h('button', { title: `${b.label}, from ${b.of}`, onclick: b.press }, icon(b.icon, 16), h('span', { class: 'clip' }, b.label)))))] : []),
+      ...(!groups.length && !blocks.length && !extra.length && !hits ? [h('p', { class: 'hint pad' }, `Nothing called “${query}”.`)] : []));
   };
   fill();
   return [h('div', { class: 'ph' }, h('input', { class: 'in search', placeholder: 'Search elements', value: query, oninput: (e) => { query = e.target.value; fill(); } })), list];

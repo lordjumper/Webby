@@ -2,3 +2,8 @@ bin/
 obj/
 node_modules/
 dist/
+
+# Webby keeps people's own work in Documents\Webby, which may also be where this code is
+/Projects/
+/Plugins/
+/Exports/

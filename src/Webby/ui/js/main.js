@@ -17,7 +17,9 @@ import { pageFile } from './exporter.js';
 import { assetPath } from './shrink.js';
 import { historyDialog, translateDialog, publishDialog, warnBox } from './screens.js';
 import { importDialog } from './importer.js';
-import { saveToLibrary } from './library.js';
+import { saveToLibrary, saveStarter, savedStarters, starterProject, loadLibrary, onLibrary, install, pack_ } from './library.js';
+import { isPack } from './packs.js';
+import { initPlugins, pluginsDialog, pluginButtons, pluginsOn, openers, onPlugins, addPlugin, isPlugin } from './plugins.js';
 import { finder, finderOpen } from './finder.js';
 import { links, measure, checkDialog } from './checkup.js';
 import { startGuide, guideOn } from './guide.js';
@@ -88,12 +90,20 @@ async function boot() {
   sizer($('#code'), '--code-h', 160); sizer($('#timeline'), '--tl-h', 130);
   panelSizer('left'); panelSizer('right'); drawPanels(); dockSizer('left'); dockSizer('right');
   setDocks(panels.docks, (docks) => { panels = { ...panels, docks: { ...docks } }; keepPanels(); }); st.on('dock', (side) => setPanel(side, true));
+  st.on('starter', (x) => create({ saved: x, name: x.name })); onLibrary(() => { if (!state.project && !$('#start').hidden) starters(); });
   st.on('rail', (same) => setPanel('left', !(same && !panels.leftShut))); ['data', 'library'].forEach((e) => st.on(e, () => setPanel('left', true)));
   $('#stage').addEventListener('pointerdown', () => { if (keysPicked()) pickKeys([]); }, true);
-  fileDrops();
+  fileDrops(); onPlugins(() => { if (state.project) topSoon(); st.emit('plugins'); }); initPlugins().catch(fail);
   tabs.initTabs({ fail, home: start, flush: window.webbyFlush, open: (path) => call('project.open', { path }), enter: show, remember: (list) => { info.prefs = { ...info.prefs, tabs: list }; call('app.prefs', { prefs: info.prefs }).catch(() => {}); } }, info.prefs?.tabs);
   if (info.open) { try { return enter(await call('project.open', { path: info.open })); } catch (e) { fail(e); } }
-  start();
+  start(); if (info.oldFolders) askFolders();
+  const moved = sessionStorage.getItem('moved'); if (moved) { sessionStorage.removeItem('moved'); toast(moved); }
+}
+// older versions had a folder in Documents for each kind of thing
+function askFolders() {
+  dialog('Keep everything in one folder?', h('div', { style: { overflowWrap: 'anywhere' } }, h('p', {}, `Your projects, plugins and exported sites now go in ${info.home}. Webby can move what you already have there too.`), h('p', { class: 'hint', style: { marginTop: '10px' } }, 'If you use another program on those folders, such as a code editor, you’ll need to open them from the new place.')), [['Leave them', () => { call('folders.keep').catch(fail); }], ['Move them', async () => {
+    try { const r = await call('folders.move'), n = r.left.length; sessionStorage.setItem('moved', n ? `Moved, except ${r.left.slice(0, 3).join(', ')}${n > 3 ? ` and ${n - 3} more` : ''}. ${n === 1 ? 'It’s' : 'They’re'} in use, or the name is taken. ${n === 1 ? 'It still works' : 'They still work'} from the old folder.` : 'Everything is in one folder now.'); location.reload(); } catch (e) { fail(e); }
+  }, 'primary']]);
 }
 window.webbyFlush = async () => { if (isEditing()) endEdit(); if (st.saveState !== 'saved') await st.saveNow(); return true; };
 
@@ -103,11 +113,16 @@ async function start() {
   const el = $('#start'); el.hidden = false;
   const themes = [['system', 'monitor', 'Match Windows'], ['light', 'sun', 'Light'], ['dark', 'moon', 'Dark']];
   el.replaceChildren(h('div', { class: 'start-in' },
-    h('header', {}, h('h1', {}, 'Webby'), h('span', { class: 'grow' }), h('button', { class: 'btn', onclick: () => importDialog({ enter }).catch(fail) }, icon('import', 15), 'Bring in a site'), h('button', { class: 'btn', onclick: () => open() }, icon('folder-open', 15), 'Open a project'), themeBtn(themes)),
-    ...projects(),
+    h('header', {}, h('h1', {}, 'Webby'), h('span', { class: 'grow' }), h('button', { class: 'btn', onclick: () => importDialog({ enter }).catch(fail) }, icon('import', 15), 'Bring in a site'), h('button', { class: 'btn', onclick: () => install() }, icon('package-open', 15), 'Install a pack'), h('button', { class: 'btn', onclick: () => open() }, icon('folder-open', 15), 'Open a project'), iconBtn('puzzle', 'Plugins', plugins), themeBtn(themes)),
+    ...projects(), h('div', { class: 'my-tpls' }),
     h('h2', {}, 'Start something new'),
     h('div', { class: 'tpls' }, TEMPLATES.map((t) => h('button', { class: 'tpl', onclick: () => create(t) }, thumb(t), h('strong', {}, t.name), h('small', {}, t.note))))));
+  starters(); loadLibrary();
 }
+function starters() {
+  const l = savedStarters(), at = $('#start .my-tpls'); at?.replaceChildren(...(l.length ? [h('h2', {}, 'Your starters'), h('div', { class: 'tpls' }, l.map((x) => h('button', { class: 'tpl', onclick: () => create({ saved: x, name: x.name }) }, swatch(x.look), h('strong', {}, x.name), h('small', {}, x.group || 'From your library'))))] : []));
+}
+const swatch = (k) => h('div', { class: 'tthumb mine', style: { '--a': k?.bg || '', '--b': k?.ink || '', '--c': k?.accent || '' } }, h('i'), h('i'), h('i'), h('b'));
 let allProjects = false;
 function projects() {
   const l = info.recent, some = allProjects ? l : l.slice(0, 5); if (!l.length) return [];
@@ -123,6 +138,7 @@ const ago = (t) => { const d = Math.floor((Date.now() - t) / 864e5); return d < 
 function create(t) {
   const i = h('input', { class: 'in', value: t.key === 'blank' ? 'My site' : t.name });
   dialog('Name your site', h('label', { class: 'field' }, 'Name', i, h('small', {}, `Saved in ${info.projectsDir}`)), [['Cancel', () => {}], ['Create', async () => {
+    if (t.saved) { try { const name = i.value.trim() || t.name, pr = await starterProject(t.saved, name); if (state.project) await tabs.leave(); enter(await call('project.create', { name, json: JSON.stringify(pr), starter: t.saved.id })); } catch (e) { fail(e.message === 'damaged' ? new Error('That starter is damaged.') : e); return false; } return; }
     const pr = M.newProject(i.value.trim() || 'My site', t.theme || undefined); pr.smooth = !!t.smooth;
     M.newPage(pr, 'Home', t.sections()); t.setup?.(pr);
     try { enter(await call('project.create', { name: pr.name, json: JSON.stringify(pr) })); } catch (e) { fail(e); return false; }
@@ -138,19 +154,27 @@ function show(res, view) {
   if (!info.prefs?.guided && !info.test && info.recent.length < 2) startGuide();
 }
 
+// a project for trying plugins on, so nobody's own site gets broken
+const plugins = () => pluginsDialog(tryOut);
+async function tryOut() {
+  const was = info.recent.find((r) => r.name === 'Plugin test'); if (was) return open(was.path);
+  const pr = M.newProject('Plugin test'), t = (type, name, css, html, x = {}) => M.N(type, name, css, { html, ...x });
+  M.newPage(pr, 'Home', [M.N('section', 'Section', 'padding:80px 6vw;display:flex;flex-direction:column;gap:20px;align-items:flex-start', { children: [t('heading', 'Heading', 'font-size:48px', 'Try your plugin here'), t('text', 'Text', 'font-size:18px', 'Nothing on this page matters, so change anything you like.'), t('button', 'Button', 'padding:12px 22px;border-radius:8px;background:var(--accent);color:var(--on-accent)', 'A button', { attrs: { href: '#' } })] })]);
+  try { if (state.project) await tabs.leave(); enter(await call('project.create', { name: pr.name, json: JSON.stringify(pr) })); info = await call('app.info'); } catch (e) { fail(e); }
+}
 let queued = 0;
 const topSoon = () => { if (!queued) queued = requestAnimationFrame(() => { queued = 0; top(); }); };
 function top() {
   if (!state.project) return;
   const save = { saved: ['cloud-check', 'Saved'], dirty: ['pencil', 'Saving…'], saving: ['pencil', 'Saving…'], error: ['triangle-alert', 'Not saved. Click to retry'] }[st.saveState];
   $('#top').replaceChildren(
-    h('div', { class: 'tl' }, h('button', { class: 'brand', title: 'Menu', onclick: (e) => menu(e.currentTarget, [['Back to start', start, { icon: 'arrow-left' }], ['Save', () => st.saveNow().catch(() => {}), { icon: 'save', key: 'Ctrl S' }], ['Versions', () => historyDialog().catch(fail), { icon: 'history' }], ['Show project folder', () => call('shell.folder'), { icon: 'folder-open' }], ['Page and site settings', () => st.emit('settings'), { icon: 'settings-2' }], '-', ['See it on your phone', () => phoneDialog().catch(fail), { icon: 'qr-code' }], ['Save as a video', () => film(), { icon: 'clapperboard' }], '-', ['Find anything', () => find(), { icon: 'search', key: 'Ctrl K' }], ['Check the site', checkSite, { icon: 'list-checks' }], ['Getting started', startGuide, { icon: 'footprints', off: guideOn() }], ['Keyboard shortcuts', shortcuts, { icon: 'keyboard' }], ['Updates', updatesDialog, { icon: 'refresh-cw' }], '-', ...[['system', 'Match Windows'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => [l, async () => { const r = await call('app.theme', { theme: k }); info.theme = k; setTheme(r.dark); }, { on: info.theme === k }])]) }, icon('menu', 17)),
+    h('div', { class: 'tl' }, h('button', { class: 'brand', title: 'Menu', onclick: (e) => menu(e.currentTarget, [['Back to start', start, { icon: 'arrow-left' }], ['Save', () => st.saveNow().catch(() => {}), { icon: 'save', key: 'Ctrl S' }], ['Versions', () => historyDialog().catch(fail), { icon: 'history' }], ['Save as a starter', saveStarter, { icon: 'layout-template' }], ['Show project folder', () => call('shell.folder'), { icon: 'folder-open' }], ['Page and site settings', () => st.emit('settings'), { icon: 'settings-2' }], '-', ['See it on your phone', () => phoneDialog().catch(fail), { icon: 'qr-code' }], ['Save as a video', () => film(), { icon: 'clapperboard' }], '-', ['Find anything', () => find(), { icon: 'search', key: 'Ctrl K' }], ['Check the site', checkSite, { icon: 'list-checks' }], ['Getting started', startGuide, { icon: 'footprints', off: guideOn() }], ['Keyboard shortcuts', shortcuts, { icon: 'keyboard' }], ['Plugins', plugins, { icon: 'puzzle' }], ['Updates', updatesDialog, { icon: 'refresh-cw' }], '-', ...[['system', 'Match Windows'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => [l, async () => { const r = await call('app.theme', { theme: k }); info.theme = k; setTheme(r.dark); }, { on: info.theme === k }])]) }, icon('menu', 17)),
       h('strong', { class: 'clip' }, state.project.name), state.project.pages.length > 1 ? h('span', { class: 'dimtext clip' }, st.page().name) : null, h('button', { class: `savemark ${st.saveState}`, title: save[1], 'aria-label': save[1], onclick: () => st.saveNow().catch(() => {}) }, icon(save[0], 14)), previewing ? null : iconBtn('search', 'Find anything (Ctrl K)', () => find())),
     h('div', { class: 'tc2' }, h('div', { class: 'seg' }, Object.entries(BREAKPOINTS).map(([k, b]) => h('button', { class: state.bp === k ? 'on' : '', title: b.label, 'aria-label': b.label, onclick: () => { st.setBp(k); sizePreview(); } }, icon({ desktop: 'monitor', tablet: 'tablet', mobile: 'smartphone' }[k], 16)))),
       state.bp === 'desktop' && !boardOpen() && !logicOpen() ? h('button', { class: 'zoom wide', title: 'Page width. Try others to check your page fits them', onclick: (e) => menu(e.currentTarget, widths()) }, icon('move-horizontal', 14), `${deskW()}`) : null,
       previewing ? null : [state.project.dark?.on ? iconBtn(state.look ? 'sun' : 'moon', state.look ? 'Show the usual look' : 'Show the other look', () => st.setLook(state.look ? '' : 'other'), { on: !!state.look }) : null, langsOf(state.project).length ? h('button', { class: `zoom ${state.lang ? 'lit' : ''}`, title: 'Language you are editing', onclick: (e) => menu(e.currentTarget, [['', langName(state.project.lang || 'en')], ...langsOf(state.project).map((l) => [l.code, l.name])].map(([c, l]) => [l, () => st.setLang(c), { on: state.lang === c }]).concat(['-', ['Translate…', () => translateDialog(), { icon: 'languages' }]])) }, icon('languages', 14), (state.lang || state.project.lang || 'en').toUpperCase()) : null, iconBtn('layout-dashboard', 'See all pages (Ctrl Shift O)', () => board(), { on: boardOpen() }), iconBtn('undo-2', 'Undo', st.doUndo, { disabled: !st.canUndo() }), iconBtn('redo-2', 'Redo', st.doRedo, { disabled: !st.canRedo() }), boardOpen() || logicOpen() ? null : h('button', { class: 'zoom', title: 'Zoom (Ctrl + wheel)', onclick: (e) => menu(e.currentTarget, [['Fit', () => setZoom(0)], ['50%', () => setZoom(0.5)], ['75%', () => setZoom(0.75)], ['100%', () => setZoom(1)], ['150%', () => setZoom(1.5)]]) }, `${Math.round(canvas.zoom * 100)}%`)]),
     h('div', { class: 'tr' }, phoneOn() ? h('button', { class: 'btn sharing', title: 'The preview is open to phones', onclick: () => phoneDialog().catch(fail) }, icon('qr-code', 15), 'Sharing') : null, previewing ? [phoneOn() ? null : h('button', { class: 'btn', onclick: () => phoneDialog().catch(fail) }, icon('qr-code', 15), 'On your phone'), h('button', { class: 'btn', onclick: () => call('preview.browser', { name: previewing.name }).catch(fail) }, icon('external-link', 15), 'Open in browser'), h('button', { class: 'btn', onclick: exitPreview }, 'Back to editing')]
-      : [boardOpen() || logicOpen() ? h('button', { class: 'btn', onclick: () => (logicOpen() ? logic(false) : board(false)) }, 'Back to editing') : [iconBtn('panel-left', 'Left panel', () => setPanel('left', !!panels.leftShut), { on: !panels.leftShut }), iconBtn('panel-right', 'Right panel', () => setPanel('right', !!panels.rightShut), { on: !panels.rightShut }), iconBtn('webby-timeline', 'Animation timeline', () => toggleTimeline(), { on: state.timeline.open }), iconBtn('workflow', 'Logic: make the page react (Ctrl L)', () => logic(), { on: !!st.page().logic?.nodes.length }), iconBtn('code', 'Code', () => (codeOpen() ? closeCode() : openCode()), { on: codeOpen() })], h('button', { class: 'btn', title: 'Ctrl P', 'data-go': 'preview', onclick: preview }, icon('play', 14), 'Preview')], h('button', { class: 'btn', title: 'Ctrl E', onclick: exportDialog }, 'Export'), h('button', { class: 'btn primary', title: 'Ctrl Shift P', 'data-go': 'publish', onclick: publish }, 'Publish')));
+      : [boardOpen() || logicOpen() ? h('button', { class: 'btn', onclick: () => (logicOpen() ? logic(false) : board(false)) }, 'Back to editing') : [iconBtn('panel-left', 'Left panel', () => setPanel('left', !!panels.leftShut), { on: !panels.leftShut }), iconBtn('panel-right', 'Right panel', () => setPanel('right', !!panels.rightShut), { on: !panels.rightShut }), iconBtn('webby-timeline', 'Animation timeline', () => toggleTimeline(), { on: state.timeline.open }), iconBtn('workflow', 'Logic: make the page react (Ctrl L)', () => logic(), { on: !!st.page().logic?.nodes.length }), iconBtn('code', 'Code', () => (codeOpen() ? closeCode() : openCode()), { on: codeOpen() }), pluginsOn() ? iconBtn('puzzle', 'Plugins', (e) => menu(e.currentTarget, [...[...openers(), ...pluginButtons('tools')].map((b) => [b.label, b.press, { icon: b.icon }]), '-', ['All plugins…', plugins, { icon: 'settings-2' }]].filter((x, i) => i || x !== '-'))) : null], h('button', { class: 'btn', title: 'Ctrl P', 'data-go': 'preview', onclick: preview }, icon('play', 14), 'Preview')], h('button', { class: 'btn', title: 'Ctrl E', onclick: exportDialog }, 'Export'), h('button', { class: 'btn primary', title: 'Ctrl Shift P', 'data-go': 'publish', onclick: publish }, 'Publish')));
 }
 
 function logic(on = !logicOpen()) { if (isEditing()) endEdit(); if (previewing) exitPreview(); if (boardOpen()) showBoard(false); showLogic(on); if (!on) layout(); top(); }
@@ -186,7 +210,7 @@ const deepChecks = async (alive) => [...links(state.project, goTo), ...await mea
 function checkSite() { if (isEditing()) endEdit(); checkDialog(checks().map(([text, go]) => ({ text, go, kind: /has no (file|description|frames)$/.test(text) ? 'picture' : 'other' })), (alive) => deepChecks(alive)); }
 function find() {
   if (!state.project || previewing || document.querySelector('.dim')) return finderOpen() && finder([]); if (isEditing()) endEdit(); const some = state.sel.length > 0;
-  finder([['Preview the page', () => preview(), 'play', 'Ctrl P', 'test try run'], ['Publish', publish, 'globe', 'Ctrl Shift P', 'online deploy host vercel netlify upload'], ['Export the files', exportDialog, 'download', 'Ctrl E', 'save zip html download'], ['See it on your phone', () => phoneDialog().catch(fail), 'qr-code', '', 'mobile qr code share device test wifi link'], ['Save as a video', film, 'clapperboard', '', 'mp4 gif record animation export movie film'], ['Updates', updatesDialog, 'refresh-cw', '', 'new version upgrade'], ['Check the site', checkSite, 'list-checks', '', 'errors problems contrast accessibility broken links'],
+  finder([['Preview the page', () => preview(), 'play', 'Ctrl P', 'test try run'], ['Publish', publish, 'globe', 'Ctrl Shift P', 'online deploy host vercel netlify upload'], ['Export the files', exportDialog, 'download', 'Ctrl E', 'save zip html download'], ['See it on your phone', () => phoneDialog().catch(fail), 'qr-code', '', 'mobile qr code share device test wifi link'], ['Save as a video', film, 'clapperboard', '', 'mp4 gif record animation export movie film'], ...[...openers(), ...pluginButtons('tools')].map((b) => [b.label, b.press, b.icon, '', 'plugin']), ['Plugins', plugins, 'puzzle', '', 'extension addon api make tool'], ['Install a pack', () => install(), 'package-open', '', 'share library components plugin add download'], ['Make a pack', () => pack_(), 'package-plus', '', 'share library export components steps'], ['Save this project as a starter', saveStarter, 'layout-template', '', 'template reuse'], ['Updates', updatesDialog, 'refresh-cw', '', 'new version upgrade'], ['Check the site', checkSite, 'list-checks', '', 'errors problems contrast accessibility broken links'],
     ['Open the timeline', () => toggleTimeline(true), 'webby-timeline', '', 'animation keyframes animate'], ['Edit logic', () => logic(true), 'workflow', 'Ctrl L', 'steps nodes events code'], ['Edit code', () => openCode(), 'code', '', 'html css javascript'], ['See all pages', () => board(true), 'layout-dashboard', 'Ctrl Shift O', 'board overview'],
     ...(some ? [['Draw a path to follow', () => { if (!st.activeAnim()) st.addAnim({ name: 'Path', duration: 2000, ease: 'inout' }); toggleTimeline(true); requestAnimationFrame(drawPath); }, 'route', '', 'motion path move along line animate'], ['Duplicate', st.duplicate, 'copy', 'Ctrl D', 'copy again'], ['Group', st.group, 'group', 'Ctrl G', 'wrap box'], ['Delete', st.remove, 'trash-2', 'Del', 'remove'], ['Save to my library', saveToLibrary, 'component', '', 'component reuse'], ['Make a linked component', linkIt, 'link', '', 'reuse symbol master']] : []),
     ['Page and site settings', () => { st.select([]); tabTo('settings'); }, 'settings-2', '', 'title description favicon seo search language redirects'], ['Undo', st.doUndo, 'undo-2', 'Ctrl Z', 'back'], ['Redo', st.doRedo, 'redo-2', 'Ctrl Y', ''], ['Show the phone version', () => { st.setBp('mobile'); }, 'smartphone', '', 'mobile responsive'], ['Show the tablet version', () => { st.setBp('tablet'); }, 'tablet', '', 'responsive'], ['Show the desktop version', () => { st.setBp('desktop'); }, 'monitor', '', 'computer'],
@@ -215,7 +239,7 @@ async function exportDialog() {
   if (isEditing()) endEdit();
   let site; try { site = await finishSite(); } catch (e) { return fail(e); }
   const prefs = { zip: false, ...(info.prefs || {}) }, pr = state.project, warn = checks();
-  let dir = prefs.dir || info.projectsDir.replace(/Webby Projects$/, 'Webby Exports');
+  let dir = prefs.dir || info.exportsDir;
   const name = h('input', { class: 'in', value: pr.name.replace(/[<>:"/\\|?*]/g, '-') }), where = h('button', { class: 'in filebtn', title: dir, onclick: async () => { const d = await call('export.pick'); if (d) { dir = d; where.firstChild.textContent = d; } } }, h('span', {}, dir));
   const paths = [...site.files.map((f) => f.path), ...site.runtime.map((r) => r.to), ...site.assets.map((x) => (site.assetRoot ? `${site.assetRoot}/${assetPath(x)}` : assetPath(x)))], tree = {};
   paths.forEach((p) => { const s = p.split('/'), f = s.pop(); (tree[s.join('/')] ||= []).push(f); });
@@ -245,7 +269,7 @@ function contextMenu(at) {
     M.isText(n) ? ['Edit text', () => editText(n.id), { icon: 'pencil', key: 'Enter' }] : null, ['Animate', () => { tabTo('motion'); toggleTimeline(true); }, { icon: 'diamond' }], ['Say what it does', () => tabTo('does'), { icon: 'mouse-pointer-click' }], ['Logic', () => logic(true), { icon: 'workflow' }], ['Edit code', () => openCode('html', 'element'), { icon: 'code' }], '-',
     ['Copy', st.copy, { key: 'Ctrl C' }], ['Paste', paste, { key: 'Ctrl V', off: !state.clipboard }], ['Duplicate', st.duplicate, { key: 'Ctrl D' }], ['Copy style', st.copyStyle, { key: 'Ctrl Alt C' }], ['Paste style', st.pasteStyle, { key: 'Ctrl Alt V', off: !state.styleClip }], '-',
     ['Group', st.group, { key: 'Ctrl G' }], n.children?.length ? ['Ungroup', st.ungroup, { key: 'Ctrl Shift G' }] : null, ['Bring forward', () => st.arrange('up'), { key: ']' }], ['Send backward', () => st.arrange('down'), { key: '[' }], ['Centre across', () => alignTo('centre'), { key: 'Alt H', icon: 'align-center-vertical' }], ['Select parent', selectParent, { key: 'Esc' }],
-    ['Save to my library', saveToLibrary, { icon: 'component' }], ['Save as my block', saveBlock, { icon: 'package' }], ...(n.comp ? [['Put on every page', () => putEverywhere(n), { icon: 'files', off: state.project.pages.length < 2 }], ['Unlink this copy', () => st.commit(() => C.unlink(n)), { icon: 'unlink' }]] : [['Make linked component', linkIt, { icon: 'link' }]]), '-', ['Delete', st.remove, { danger: true, key: 'Del' }]]);
+    ['Save to my library', saveToLibrary, { icon: 'component' }], ['Save as my block', saveBlock, { icon: 'package' }], ...(n.comp ? [['Put on every page', () => putEverywhere(n), { icon: 'files', off: state.project.pages.length < 2 }], ['Unlink this copy', () => st.commit(() => C.unlink(n)), { icon: 'unlink' }]] : [['Make linked component', linkIt, { icon: 'link' }]]), ...(pluginButtons('element').length ? ['-', ...pluginButtons('element').map((b) => [b.label, b.press, { icon: b.icon }])] : []), '-', ['Delete', st.remove, { danger: true, key: 'Del' }]]);
 }
 function linkIt() {
   const n = st.primary(), pr = state.project, i = h('input', { class: 'in', value: n.name }), many = pr.pages.length > 1;
@@ -341,6 +365,8 @@ function fileDrops() {
   addEventListener('dragleave', (e) => { if (!e.relatedTarget) showDrop(null); });
   addEventListener('drop', async (e) => {
     if (!files(e)) return; e.preventDefault(); showDrop(null);
+    if (isPlugin(e.dataTransfer.files)) { if (!document.querySelector('.dim')) addPlugin('file', e.dataTransfer.files); return; }
+    if (isPack(e.dataTransfer.files)) { if (!document.querySelector('.dim')) install(e.dataTransfer.files); return; }
     if (!state.project || previewing) return;
     const at = dropPoint(e), added = await dropFiles(e.dataTransfer.files);
     if (!at) return;

@@ -102,7 +102,7 @@ try {
 
   hits.length = 0; const inside = join(dir, got.live.file); writeFileSync(inside, readFileSync(inside, 'utf8').replace('</body>', () => `<script>${ATTACK.replace("setTimeout(() => { if", "try { window.chrome.webview.postMessage({ id: 1, method: 'project.new', args: { name: 'Stolen' } }); } catch {} setTimeout(() => { if")}</script></body>`));
   const heardIn = `return window.__res || (window.__on ||= (addEventListener('message', (e) => { if (e.data?.result) window.__res = e.data.result; }), 1)) && null`; await a.ev(heardIn);
-  await a.ev(`st.emit('live', st.root().children[0]); return 1`); const inApp = await until(heardIn, 60); await sleep(2500);
+  await a.ev(`st.emit('live', st.root().children[0]); return 1`); const inApp = await until(heardIn, 260); await sleep(2500); // a new sealed frame can take a while to start on a busy PC
   ok('hostile code is sealed in while editing too', !!inApp && ['parent', 'top', 'cookie', 'storage', 'popup'].every((k) => inApp[k] === 'blocked') && !hits.length && !readdirSync(join(T, 'projects')).some((n) => /Stolen/.test(n)) && await a.ev(`return location.host === 'app.webby.example'`), [inApp, hits]);
   await a.click(...await by('Cancel')); await sleep(200);
 

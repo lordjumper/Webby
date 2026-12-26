@@ -6,11 +6,12 @@ using Microsoft.VisualBasic.FileIO;
 
 namespace Webby;
 
-// saved components, shared by every project: Library/<id>/item.json next to a copy of each file it uses
+// what someone saves to use again, in every project: Library/<id>/item.json next to a copy of each file it uses.
+// kind is empty for a component, step for a Logic step, or starter for a whole project, which sits in project.json
 public static class Library
 {
     private static string Home => Path.Combine(Bridge.DataDir, "Library");
-    private static string Folder(string id) => Regex.IsMatch(id, "^[0-9a-f]{32}$") ? Path.Combine(Home, id) : throw new InvalidOperationException("Unknown component.");
+    public static string Folder(string id) => Regex.IsMatch(id, "^[0-9a-f]{32}$") ? Path.Combine(Home, id) : throw new InvalidOperationException("Unknown component.");
 
     public static JsonArray List()
     {
@@ -54,6 +55,7 @@ public static class Library
                 File.Copy(from, to, true);
                 kept.Add(f);
             }
+            if (item["project"] is JsonValue whole) { item.Remove("project"); File.WriteAllText(Path.Combine(dir, "project.json"), whole.GetValue<string>()); }
             item["name"] = name;
             item["at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             item["files"] = kept;
@@ -71,6 +73,8 @@ public static class Library
             File.Copy(f, d, true);
         }
     }
+
+    public static string Starter(string id) => File.ReadAllText(Path.Combine(Folder(id), "project.json"));
 
     public static JsonObject Use(string id, string project)
     {

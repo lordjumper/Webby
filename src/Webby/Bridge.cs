@@ -18,7 +18,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
         ? d : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Webby");
     public static string PreviewDir => Path.Combine(DataDir, "Preview");
     private static string SettingsPath => Path.Combine(DataDir, "settings.json");
-    private static string DefaultProjectsDir => Environment.GetEnvironmentVariable("WEBBY_PROJECTS_DIR") is { Length: > 0 } d ? d : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Webby Projects");
+    private static string DefaultProjectsDir => Folders.Projects;
 
     private static readonly Dictionary<string, string[]> Kinds = new()
     {
@@ -36,7 +36,9 @@ public sealed class Bridge(MainWindow window) : IDisposable
     private StaticServer? _server;
     private Recorder? _recorder;
     private Phone? _phone;
-    private string? _movie;
+    private string? _movie, _pack;
+    private Plugins? _plugins;
+    public Plugins Plugins => _plugins ??= new Plugins(() => Settings, SaveSettings, window.Tell);
 
     private JsonObject Settings
     {
@@ -81,8 +83,8 @@ public sealed class Bridge(MainWindow window) : IDisposable
         try
         {
             var skip = list.Select(r => r["path"]!.GetValue<string>()).Concat(Hidden()).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (Directory.Exists(DefaultProjectsDir))
-                foreach (var dir in Directory.EnumerateDirectories(DefaultProjectsDir).Where(d => !skip.Contains(d)))
+            foreach (var folder in Folders.ProjectFolders)
+                foreach (var dir in Directory.EnumerateDirectories(folder).Where(d => !skip.Contains(d)))
                 {
                     if (FileIn(dir) is { } found && new FileInfo(found) is var file) list.Add(new JsonObject { ["path"] = dir, ["name"] = ProjectName(file.FullName) ?? Path.GetFileName(dir), ["at"] = new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeMilliseconds() });
                 }
@@ -154,9 +156,14 @@ public sealed class Bridge(MainWindow window) : IDisposable
                 return new JsonObject
                 {
                     ["theme"] = Settings["theme"]?.DeepClone(), ["dark"] = IsDark(), ["recent"] = new JsonArray(recent),
-                    ["projectsDir"] = DefaultProjectsDir, ["open"] = arg, ["prefs"] = Settings["prefs"]?.DeepClone(),
+                    ["projectsDir"] = DefaultProjectsDir, ["exportsDir"] = Folders.Exports, ["home"] = Folders.Home, ["oldFolders"] = Folders.HasOld && Settings["folders"] is null, ["open"] = arg, ["prefs"] = Settings["prefs"]?.DeepClone(),
                     ["version"] = Updates.Current.ToString(3), ["test"] = Quiet.Testing && Environment.GetEnvironmentVariable("WEBBY_TEST_GUIDE") is null,
                 };
+            case "folders.keep": Settings["folders"] = "keep"; SaveSettings(); return true;
+            case "folders.move":
+                if (_project is not null || _opened.Count > 0) throw new InvalidOperationException("Restart Webby first, so none of your projects are open.");
+                var (moved, left) = Folders.Move(Settings); Settings["folders"] = "moved"; SaveSettings();
+                return new { moved, left };
             case "app.theme":
                 Settings["theme"] = S("theme"); SaveSettings(); window.ApplyTheme(IsDark());
                 return new { dark = IsDark() };
@@ -173,7 +180,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
                 SaveSettings();
                 return true;
 
-            case "project.create": return Create(S("name")!, S("dir") ?? DefaultProjectsDir, S("json")!);
+            case "project.create": return Create(S("name")!, S("dir") ?? DefaultProjectsDir, S("json")!, S("starter"));
             case "project.open": return Open(S("path"));
             case "project.save":
                 // a save that arrives after switching tabs still belongs to the project it came from
@@ -200,6 +207,61 @@ public sealed class Bridge(MainWindow window) : IDisposable
             case "library.use": return new { map = Library.Use(S("id")!, Project), assets = ListAssets() };
             case "library.rename": return Library.Rename(S("id")!, S("name")!);
             case "library.remove": return Library.Remove(S("id")!);
+            case "library.starter": return JsonValue.Create(Library.Starter(S("id")!));
+            case "pack.make":
+                var packTo = Quiet.Testing ? Path.Combine(DataDir, SafeName(S("name")!) + Packs.Ending) : null;
+                if (packTo is null)
+                {
+                    var where = new SaveFileDialog { Title = "Save the pack", FileName = SafeName(S("name")!) + Packs.Ending, DefaultExt = Packs.Ending, Filter = "Webby pack|*" + Packs.Ending };
+                    if (where.ShowDialog(window) != true) return null;
+                    packTo = where.FileName;
+                }
+                var chosen = a["ids"]!.AsArray().Select(x => x!.GetValue<string>()).ToList();
+                await Task.Run(() => Packs.Make(packTo, chosen, S("name")!, S("by") ?? "", S("about") ?? ""));
+                return _pack = packTo;
+            case "pack.reveal":
+                if (_pack is not null && File.Exists(_pack) && !Quiet.Testing) Process.Start("explorer.exe", $"/select,\"{_pack}\"");
+                return true;
+            case "pack.open":
+                var packFrom = dropped.FirstOrDefault(Packs.Is) ?? (Quiet.Testing ? S("path") : null);
+                if (packFrom is null)
+                {
+                    var find = new OpenFileDialog { Title = "Choose a Webby pack", Filter = "Webby pack|*" + Packs.Ending };
+                    if (find.ShowDialog(window) != true) return null;
+                    packFrom = find.FileName;
+                }
+                return await Task.Run(() => Packs.Open(packFrom));
+            case "pack.install": return Packs.Install(S("token")!, a["keep"]!.AsArray().Select(x => x!.GetValue<int>()), S("group") ?? "", a["replace"]!.AsArray().Select(x => x!.GetValue<string>()));
+            case "pack.cancel": Packs.Cancel(); return true;
+            case "plugin.list": return Plugins.List();
+            case "plugin.add":
+                var addFrom = dropped.FirstOrDefault(x => x.EndsWith(Webby.Plugins.Ending, StringComparison.OrdinalIgnoreCase)) ?? (Quiet.Testing ? S("path") : null);
+                if (addFrom is null && S("how") == "folder")
+                {
+                    var folderDialog = new OpenFolderDialog { Title = "Choose a plugin's folder", InitialDirectory = Directory.Exists(Webby.Plugins.Workshop) ? Path.GetFullPath(Webby.Plugins.Workshop) : null };
+                    addFrom = folderDialog.ShowDialog(window) == true ? folderDialog.FolderName : null;
+                }
+                else if (addFrom is null)
+                {
+                    var fileDialog = new OpenFileDialog { Title = "Choose a Webby plugin", Filter = "Webby plugin|*" + Webby.Plugins.Ending };
+                    addFrom = fileDialog.ShowDialog(window) == true ? fileDialog.FileName : null;
+                }
+                return addFrom is null ? null : JsonValue.Create(Plugins.Add(addFrom));
+            case "plugin.new": return JsonValue.Create(Plugins.New(S("name")!));
+            case "plugin.switch": Plugins.Switch(S("id")!, a["on"]!.GetValue<bool>(), S("asks")); return true;
+            case "plugin.off": Plugins.Off(S("id")!); return true;
+            case "plugin.remove": Plugins.Remove(S("id")!); return true;
+            case "plugin.data": return Plugins.Data(S("id")!);
+            case "plugin.keep": Plugins.Keep(S("id")!, S("text")!); return true;
+            case "plugin.pack":
+                var pluginTo = Quiet.Testing ? Path.Combine(DataDir, S("id")! + Webby.Plugins.Ending) : null;
+                if (pluginTo is null)
+                {
+                    var asked = new SaveFileDialog { Title = "Save the plugin", FileName = S("id")! + Webby.Plugins.Ending, DefaultExt = Webby.Plugins.Ending, Filter = "Webby plugin|*" + Webby.Plugins.Ending };
+                    if (asked.ShowDialog(window) != true) return null;
+                    pluginTo = asked.FileName;
+                }
+                return JsonValue.Create(Plugins.Pack(S("id")!, pluginTo));
             case "assets.import": return ImportDialog(S("kind"), a["multi"]?.GetValue<bool>() ?? true);
             case "assets.drop": return Import(dropped);
             case "assets.importPaths": return Import(a["paths"]!.AsArray().Select(p => p!.GetValue<string>()));
@@ -326,7 +388,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
                 return schemas;
             case "shell.folder":
                 var folder = S("path") ?? Project;
-                if (Directory.Exists(folder)) Process.Start("explorer.exe", $"\"{folder}\"");
+                if (Directory.Exists(folder) && !Quiet.Testing) Process.Start("explorer.exe", $"\"{folder}\"");
                 return true;
             case "shell.url": OpenUrl(S("url")!); return true;
             default: throw new InvalidOperationException($"Unknown method {method}");
@@ -380,12 +442,13 @@ public sealed class Bridge(MainWindow window) : IDisposable
         finally { _saveLock.Release(); }
     }
 
-    private object Create(string name, string parent, string json)
+    private object Create(string name, string parent, string json, string? starter)
     {
         var baseName = SafeName(name);
         var dir = Path.Combine(parent, baseName);
         for (var i = 2; Directory.Exists(dir); i++) dir = Path.Combine(parent, $"{baseName} {i}");
         Directory.CreateDirectory(Path.Combine(dir, "assets"));
+        if (starter is not null) Library.Use(starter, dir);
         WriteAtomic(Path.Combine(dir, FileName(json) ?? SafeFile(name)), json);
         return Open(dir)!;
     }
@@ -408,7 +471,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
         return new JsonObject { ["path"] = dir, ["project"] = json, ["assets"] = JsonSerializer.SerializeToNode(ListAssets(), Json) };
     }
 
-    private static string? KindOf(string file)
+    public static string? KindOf(string file)
     {
         var ext = Path.GetExtension(file).ToLowerInvariant();
         return Kinds.FirstOrDefault(k => k.Value.Contains(ext)).Key;
@@ -813,7 +876,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
     }
 
     // these end up on someone's web server: nothing it could run, no settings files, and pages only at the top
-    private static bool LiveSafe(string path)
+    public static bool LiveSafe(string path)
     {
         var parts = path.Split('/');
         if (parts.Any(p => p.Length == 0 || p[0] == '.' || !Regex.IsMatch(p, @"^[\w.@~+-]+$"))) return false;
@@ -897,7 +960,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
         return new JsonObject { ["files"] = results, ["assets"] = JsonSerializer.SerializeToNode(ListAssets(), Json) };
     }
 
-    public void Dispose() { _server?.Dispose(); _browser?.Dispose(); _recorder?.Dispose(); _phone?.Dispose(); }
+    public void Dispose() { _plugins?.Dispose(); _server?.Dispose(); _browser?.Dispose(); _recorder?.Dispose(); _phone?.Dispose(); }
 
     private sealed class NaturalOrder : IComparer<string>
     {

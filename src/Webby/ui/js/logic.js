@@ -9,6 +9,7 @@ import { codeGuide } from './code-guide.js';
 import { asCode, canCode } from './logic-ascode.js';
 import { expand, unpack, draft, finish, collapse, refresh, shapeOf, usesOf, within } from './logic-own.js';
 import { pickAsset } from './left.js';
+import { savedSteps, keepStep, bringStep, onLibrary } from './library.js';
 import { STARTERS, EVERYDAY } from './logic-starters.js';
 import { valueDialog as openValue } from './logic-values.js';
 import { popover, closePopover, menu, dialog, text, select, toggle, color, iconBtn, toast, row } from './controls.js';
@@ -27,7 +28,7 @@ export { edit as editLogic };
 const toWorld = (x, y) => { const r = area.getBoundingClientRect(); return [(x - r.left - view.x) / view.z, (y - r.top - view.y) / view.z]; };
 
 export function initLogic(el) {
-  host = el; lines = document.createElementNS(SVG, 'svg'); lines.setAttribute('class', 'lg-lines');
+  host = el; onLibrary(() => { if (open) draw(); }); lines = document.createElementNS(SVG, 'svg'); lines.setAttribute('class', 'lg-lines');
   world = h('div', { class: 'lg-world' }); world.append(lines);
   area = h('div', { class: 'lg-area' }, world, h('div', { class: 'bd-bar' }, h('button', { class: 'btn lg-go', title: 'Run the page beside its logic and watch each step', onclick: () => (live.on ? stopLive() : startLive()) }), h('button', { class: 'btn lg-check', hidden: true, onclick: (e) => faultList(e.currentTarget) }), h('button', { class: 'btn lg-gbtn', title: 'Group the chosen steps (Ctrl G)', hidden: true, onclick: () => group() }, icon('group', 15), 'Group'), h('button', { class: 'btn lg-obtn', title: 'Save the chosen steps as one step you can use again', hidden: true, onclick: () => saveStep() }, icon('package', 15), 'Make one step'), h('button', { class: 'btn', title: 'Add a working game or shop cart to the bottom of this page', onclick: starters }, icon('puzzle', 15), 'Ready-made'), iconBtn('maximize', 'Show everything (Ctrl 0)', () => fitLogic())));
   side = h('div', { class: 'lg-side' }); host.append(side, area); suggestNames();
@@ -66,7 +67,7 @@ function drawSide() {
     const q = query.toLowerCase(), hit = (d) => !q || d.l.toLowerCase().includes(q) || d.say.toLowerCase().includes(q);
     list.replaceChildren(
       ...(q ? [] : [h('h3', {}, 'Values'), h('div', { class: 'blist' }, l.vars.map((v) => h('div', { class: 'blk' }, h('button', { title: `Change ${v.name}`, onclick: () => valueDialog(v) }, icon({ number: 'hash', yesno: 'toggle-left', list: 'list', table: 'table-2', text: 'type' }[v.type] || 'type', 15), h('span', { class: 'grow clip' }, v.name), h('small', { class: 'clip', 'data-var': v.id }, live.vars[v.id] !== undefined ? short(live.vars[v.id]) : short(v.value))), iconBtn('x', `Delete ${v.name}`, () => dropValue(v), { size: 13 }))), h('button', { class: 'btn small', onclick: () => valueDialog() }, icon('plus', 14), 'New value')), ...(groups().length ? [h('h3', {}, 'Groups'), h('div', { class: 'lg-list' }, groups().map((g) => h('button', { class: 'lg-tile lg-gtile', style: tint(g), title: `Go to ${g.name}`, onclick: () => showGroup(g.id) }, h('i'), h('span', { class: 'grow clip' }, g.name), h('small', {}, members(g.id).length))))] : [])]),
-      ...GROUPS.flatMap(([g, label]) => { const items = Object.entries(NODES).filter(([t, d]) => d.g === g && !d.hide && hit(d) && (q || every() || COMMON.includes(t))); const made = g === 'own' ? own().filter((s) => !q || s.name.toLowerCase().includes(q)) : []; return items.length || made.length ? [h('h3', {}, label), h('div', { class: 'lg-list' }, made.map((s) => tile('own', ownShape(s), { step: s.id })), items.map(([t, d]) => tile(t, d)), ...(g === 'own' ? mine().filter((n) => !q || shape(n).l.toLowerCase().includes(q)).map((n) => tile('code', shape(n), n.p)) : []))] : []; }));
+      ...GROUPS.flatMap(([g, label]) => { const items = Object.entries(NODES).filter(([t, d]) => d.g === g && !d.hide && hit(d) && (q || every() || COMMON.includes(t))); const made = g === 'own' ? own().filter((s) => !q || s.name.toLowerCase().includes(q)) : [], kept = g === 'own' ? spare().filter((x) => !q || x.name.toLowerCase().includes(q)) : []; return items.length || made.length || kept.length ? [h('h3', {}, label), h('div', { class: 'lg-list' }, made.map((s) => tile('own', ownShape(s), { step: s.id })), g === 'own' ? kept.map((x) => tile('own', savedShape(x), { saved: x })) : null, items.map(([t, d]) => tile(t, d)), ...(g === 'own' ? mine().filter((n) => !q || shape(n).l.toLowerCase().includes(q)).map((n) => tile('code', shape(n), n.p)) : []))] : []; }));
     if (!q) list.append(h('button', { class: 'btn small lg-every', onclick: () => { st.emit('pref', { allSteps: !every() }); drawSide(); } }, icon(every() ? 'chevron-up' : 'chevron-down', 14), every() ? 'Just the common steps' : `All ${Object.values(NODES).filter((d) => !d.hide).length} steps`));
     if (!list.children.length) list.append(h('p', { class: 'hint pad' }, `No step called “${query}”. Add Custom code to write your own.`), h('div', { class: 'lg-list' }, tile('code', NODES.code)));
   };
@@ -79,18 +80,19 @@ const COMMON = ['load', 'click', 'enter', 'every', 'if', 'wait', 'set', 'text', 
 const short = (v) => { const s = Array.isArray(v) && typeof v[0] === 'object' ? `${v.length} row${v.length === 1 ? '' : 's'}` : Array.isArray(v) ? v.join(', ') : v === true ? 'yes' : v === false ? 'no' : String(v ?? ''); return s.length > 18 ? `${s.slice(0, 17)}…` : s; };
 // custom steps already written in this project, to use again
 const ownShape = (s) => ({ ...shape({ t: 'own', p: { shape: shapeOf(s) } }), say: `Your own step, made of ${s.nodes.length} step${s.nodes.length === 1 ? '' : 's'}. Right-click it here to rename or delete it.` });
+const savedShape = (x) => ({ ...ownShape({ ...x.step, name: x.name }), i: 'component', saved: true, say: `From your library${x.group ? `, in ${x.group}` : ''}.` });
 const mine = () => { const out = new Map(); for (const p of state.project.pages) for (const n of p.logic?.nodes || []) if (n.t === 'code' && n.p.shape && !n.p.err) out.set(n.p.code, n); return [...out.values()]; };
 // what a step does, beside it, as soon as the pointer rests on it
 let tipEl;
 const untip = () => { tipEl?.remove(); tipEl = null; };
 function tip(at, d) {
-  untip(); const s = d.g === 'own' && d.f.length + d.gives.length ? `Your own step. ${d.f.length ? `Takes ${words(d.f.map((f) => f.l))}. ` : ''}${d.gives.length ? `Gives ${words(d.gives.map((g) => g[1]))}.` : ''}` : d.say;
+  untip(); const s = d.g === 'own' && d.f.length + d.gives.length ? `${d.saved ? d.say : 'Your own step.'} ${d.f.length ? `Takes ${words(d.f.map((f) => f.l))}. ` : ''}${d.gives.length ? `Gives ${words(d.gives.map((g) => g[1]))}.` : ''}` : d.say;
   tipEl = document.body.appendChild(h('div', { class: 'lg-tip', role: 'tooltip' }, h('strong', {}, d.l), s)); const r = at.getBoundingClientRect(), b = tipEl.getBoundingClientRect(), right = r.right + 10 + b.width < innerWidth;
   Object.assign(tipEl.style, { left: `${right ? r.right + 10 : Math.max(8, r.left - b.width - 10)}px`, top: `${clamp(r.top + r.height / 2 - b.height / 2, 8, innerHeight - b.height - 8)}px` });
 }
 const words = (l) => { const w = l.map((x) => String(typeof x === 'function' ? '' : x).toLowerCase()); return w.length > 1 ? `${w.slice(0, -1).join(', ')} and ${w.at(-1)}` : w[0] || ''; };
 const hints = (d) => ({ onpointerenter: (e) => tip(e.currentTarget, d), onpointerleave: untip, onfocus: (e) => { if (e.currentTarget.matches(':focus-visible')) tip(e.currentTarget, d); }, onblur: untip });
-const tile = (t, d, p) => h('button', { class: `lg-tile is-${d.g}`, 'aria-description': d.say, ...hints(d), oncontextmenu: (e) => { if (t !== 'own') return; e.preventDefault(); untip(); ownMenu({ x: e.clientX, y: e.clientY }, p.step); }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); untip(); add(t, undefined, undefined, null, p); } }, onpointerdown: (e) => {
+const tile = (t, d, p) => h('button', { class: `lg-tile is-${d.g}`, 'aria-description': d.say, ...hints(d), oncontextmenu: (e) => { if (t !== 'own' || !p.step) return; e.preventDefault(); untip(); ownMenu({ x: e.clientX, y: e.clientY }, p.step); }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); untip(); add(t, undefined, undefined, null, p); } }, onpointerdown: (e) => {
   if (e.button) return; let ghost;
   drag(e, { cursor: 'grabbing', move: (dx, dy, ev) => { if (!ghost && Math.hypot(dx, dy) < 5) return; untip(); ghost ||= document.body.appendChild(h('div', { class: 'ghost' }, icon(d.i, 15), d.l)); ghost.style.left = `${ev.clientX + 10}px`; ghost.style.top = `${ev.clientY + 10}px`; },
     up: (dx, dy, ev) => { ghost?.remove(); if (!ghost) return add(t, undefined, undefined, null, p); const r = area.getBoundingClientRect(); if (ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom) { const [x, y] = toWorld(ev.clientX, ev.clientY); add(t, x - 20, y - 16, null, p); } } });
@@ -120,7 +122,7 @@ function draw() {
   }
   drawGroups(names); if (fresh) { fresh = false; unstack(); } else grown.forEach(([n, h]) => makeRoom(n, h)); cards.forEach((c, id) => { if (!c.el.hidden && !writing.has(id)) c.h ??= c.el.offsetHeight; });
   if (key) { const f = cards.get(key[0])?.el.querySelector(`[data-f="${key[1]}"]`); if (f && !f.contains(document.activeElement)) (f.matches('input,select,textarea,button') ? f : f.querySelector('input,select,textarea,button'))?.focus({ preventScroll: true }); }
-  const has = JSON.stringify([st.page().id, l.vars, groups().map((g) => [g.id, g.name, g.color]), (state.project.steps || []).map((s) => [s.id, s.name, s.nodes.length, shapeOf(s)]), mine().map((n) => n.p.code), every(), live.on]);
+  const has = JSON.stringify([st.page().id, l.vars, groups().map((g) => [g.id, g.name, g.color]), (state.project.steps || []).map((s) => [s.id, s.name, s.nodes.length, shapeOf(s)]), mine().map((n) => n.p.code), spare().map((x) => [x.id, x.name, x.group]), every(), live.on]);
   if (sided !== has || sideFor !== state.project || !side.firstChild) { sided = has; sideFor = state.project; drawSide(); } faultButton(); area.classList.toggle('none', !l.nodes.length); if (live.on && !l.nodes.length) stopLive();
   area.querySelector('.lg-empty')?.remove(); if (!l.nodes.length) area.append(h('div', { class: 'lg-empty' }, h('strong', {}, 'Make this page do something'), h('p', {}, 'The easy way is to choose something on your page and say what it does. Webby puts the steps here for you.'), h('div', {}, h('button', { class: 'btn primary', onclick: () => st.emit('does') }, icon('mouse-pointer-click', 15), 'Start from the page')), h('p', {}, 'Or add something ready-made, with its own section to try straight away.'), [EVERYDAY, STARTERS].map((l) => h('div', {}, l.map((s) => h('button', { class: 'btn', onclick: () => useStarter(s) }, icon(s.icon, 15), s.name))))));
   place(); if (live.on) paintLive();
@@ -473,7 +475,7 @@ function join(id, k, dir, kind) {
 }
 
 // ---- steps made out of other steps
-const filled = (id) => { const s = own().find((x) => x.id === id), sh = shapeOf(s); return { shape: sh, ...Object.fromEntries(sh.f.map((f) => [f.k, f.d])) }; };
+const filled = (id, more = []) => { const s = [...own(), ...more].find((x) => x.id === id), sh = shapeOf(s); return { shape: sh, ...Object.fromEntries(sh.f.map((f) => [f.k, f.d])) }; };
 const codable = (id) => { const n = nodeAt(id); return sel.size === 1 && n && canCode(n) ? [['Turn into code', () => intoCode(id), { icon: 'braces' }]] : []; };
 async function intoCode(id) {
   const c = asCode(nodeAt(id)), r = c && await readCode(c.code), n = nodeAt(id); if (!n || !r || r.err) return; const { err, ...s } = r, p = { code: c.code, shape: s }; for (const [k, to] of Object.entries(c.ins)) p[`in_${to}`] = n.p[k] ?? '';
@@ -487,7 +489,8 @@ function openOwn(id) {
 }
 function ownMenu(at, id) {
   const s = own().find((x) => x.id === id), n = usesOf(state.project, id);
-  menu(at, [['Rename', () => { const i = h('input', { class: 'in', value: s.name, maxlength: 40 }); dialog('Rename step', h('label', { class: 'field' }, 'Name', i), [['Cancel', () => {}], ['Rename', () => { const v = i.value.trim(); if (v) edit(() => { const x = own().find((q) => q.id === id); x.name = v; refresh(state.project, x); }); }, 'primary']]); }, { icon: 'pencil' }],
+  if (!s) return;
+  menu(at, [['Save to my library…', () => keepStep(id), { icon: 'component' }], ['Rename', () => { const i = h('input', { class: 'in', value: s.name, maxlength: 40 }); dialog('Rename step', h('label', { class: 'field' }, 'Name', i), [['Cancel', () => {}], ['Rename', () => { const v = i.value.trim(); if (v) edit(() => { const x = own().find((q) => q.id === id); x.name = v; refresh(state.project, x); }); }, 'primary']]); }, { icon: 'pencil' }],
     ['Delete', () => (n ? toast(`It’s used in ${n} place${n === 1 ? '' : 's'}. Take it out of there first.`) : (edit(() => { state.project.steps = own().filter((x) => x.id !== id); if (!state.project.steps.length) delete state.project.steps; }), toast(`${s.name} is gone.`, ['Undo', st.doUndo]))), { icon: 'trash-2', danger: true }]]);
 }
 // from a group that was opened up, or from what's chosen
@@ -511,19 +514,27 @@ function saveStep(gid) {
 
 // ---- adding
 function add(t, x, y, link, from) {
-  untip(); const n = { id: uid(), t, x: 0, y: 0, p: t === 'own' ? { step: from.step, ...filled(from.step) } : from ? { code: from.code, shape: clone(from.shape) } : t === 'code' ? { code: '' } : defaults(t) }, d = shape(n), l = graph(), r = area.getBoundingClientRect();
+  if (from?.saved) return addSaved(from.saved, x, y, link);
+  untip(); const n = { id: uid(), t, x: 0, y: 0, p: t === 'own' ? { step: from.step, ...filled(from.step, from.defs) } : from ? { code: from.code, shape: clone(from.shape) } : t === 'code' ? { code: '' } : defaults(t) }, d = shape(n), l = graph(), r = area.getBoundingClientRect();
   if (x === undefined) { [x, y] = toWorld(r.left + r.width / 2 - 110, r.top + r.height / 3); while (l.nodes.some((q) => Math.abs(q.x - x) < 24 && Math.abs(q.y - y) < 24)) { x += 28; y += 28; } }
   n.x = Math.round(x); n.y = Math.round(y);
   const first = d.f.find((f) => f.t === 'el' && !f.ph); if (first && state.sel.length === 1 && M.find(st.root(), state.sel[0])) n.p[first.k] = state.sel[0];
   const v = d.f.find((f) => f.t === 'var'), fits = v ? l.vars.filter((x) => !v.kind || x.type === v.kind) : []; if (fits.length === 1) n.p[v.k] = fits[0].id;
   const under = groupUnder(n.x + 112, n.y + 50); if (under) n.g = under;
-  edit((g) => { g.nodes.push(n); if (link) { const w = link.dir === 'out' ? { from: link.id, port: link.k, to: n.id, into: link.kind === 'flow' ? 'in' : visible(n).find((f) => f.t === 'val')?.k } : { from: n.id, port: (link.kind === 'flow' ? d.out : d.gives)[0]?.[0], to: link.id, into: link.k }; if (w.into && w.port) { if (w.into !== 'in') g.wires = g.wires.filter((q) => q.to !== w.to || q.into !== w.into); g.wires.push(w); } } });
+  edit((g) => { for (const s of from?.defs || []) if (!own().some((o) => o.id === s.id)) (state.project.steps ||= []).push(s); g.nodes.push(n); if (link) { const w = link.dir === 'out' ? { from: link.id, port: link.k, to: n.id, into: link.kind === 'flow' ? 'in' : visible(n).find((f) => f.t === 'val')?.k } : { from: n.id, port: (link.kind === 'flow' ? d.out : d.gives)[0]?.[0], to: link.id, into: link.k }; if (w.into && w.port) { if (w.into !== 'in') g.wires = g.wires.filter((q) => q.to !== w.to || q.into !== w.into); g.wires.push(w); } } });
   requestAnimationFrame(() => requestAnimationFrame(() => { if (cards.has(n.id)) { choose([n.id]); if (t === 'code' && !from) openStep(n.id); } }));
 }
+// one from the library joins this project the first time it's used
+const spare = () => savedSteps().filter((x) => !own().some((s) => s.id === x.step.id));
+async function addSaved(x, ...at) { // at: x, y, link
+  let defs; try { defs = await bringStep(x); } catch (e) { return toast(e.message); }
+  if (open) add('own', ...at, { step: x.step.id, defs });
+}
+st.on('usestep', (x) => { if (!open) st.emit('logic', true); requestAnimationFrame(() => (own().some((s) => s.id === x.step.id) ? add('own', undefined, undefined, null, { step: x.step.id }) : addSaved(x, undefined, undefined, null))); });
 const suits = (d, l) => !l || (d.g === 'own' && !d.own && !d.f.length ? l.kind === 'flow' : l.dir === 'out' ? (l.kind === 'flow' ? d.takes : d.f.some((f) => f.t === 'val')) : l.kind === 'flow' ? d.out.length > 0 : d.gives.length > 0);
 function addMenu(cx, cy, link) {
   const [x, y] = toWorld(cx, cy), list = h('div', { class: 'scrolly lg-list' });
-  const fill = (q = '') => list.replaceChildren(...own().map((s) => ['own', ownShape(s), { step: s.id }]).filter(([, d]) => suits(d, link) && d.l.toLowerCase().includes(q)).concat(GROUPS.flatMap(([g]) => Object.entries(NODES).filter(([, d]) => d.g === g && !d.hide && suits(d, link) && d.l.toLowerCase().includes(q)))).map(([t, d, p]) => h('button', { class: `lg-tile is-${d.g}`, ...hints(d), onclick: () => { closePopover(); untip(); add(t, link?.dir === 'in' ? x - 240 : x, y - 20, link, p); } }, icon(d.i, 15), h('span', {}, d.l))));
+  const fill = (q = '') => list.replaceChildren(...own().map((s) => ['own', ownShape(s), { step: s.id }]).concat(spare().map((x) => ['own', savedShape(x), { saved: x }])).filter(([, d]) => suits(d, link) && d.l.toLowerCase().includes(q)).concat(GROUPS.flatMap(([g]) => Object.entries(NODES).filter(([, d]) => d.g === g && !d.hide && suits(d, link) && d.l.toLowerCase().includes(q)))).map(([t, d, p]) => h('button', { class: `lg-tile is-${d.g}`, ...hints(d), onclick: () => { closePopover(); untip(); add(t, link?.dir === 'in' ? x - 240 : x, y - 20, link, p); } }, icon(d.i, 15), h('span', {}, d.l))));
   fill(); popover({ x: cx, y: cy }, [h('input', { class: 'in', placeholder: 'Search steps', oninput: (e) => fill(e.target.value.trim().toLowerCase()), onkeydown: (e) => { if (e.key === 'Enter') list.querySelector('button')?.click(); } }), list], { width: 230, onclose: () => { untip(); if (open) wires(); } }).querySelector('input').focus();
 }
 const starters = (e) => menu(e.currentTarget, [EVERYDAY, STARTERS].flatMap((l, i) => [...(i ? ['-'] : []), ...l.map((s) => [s.name, () => useStarter(s), { icon: s.icon }])]));

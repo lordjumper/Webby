@@ -1,0 +1,7 @@
+/* so a plugin looks at home in Webby. Your own styles win */
+:where(*) { box-sizing: border-box; }
+:where(body) { margin: 0; padding: 14px; font: 400 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--ink, #191b1e); background: var(--panel, #fff); }
+:where(h1, h2, h3) { margin: 0 0 8px; font-size: 13px; font-weight: 600; } :where(p) { margin: 0 0 10px; }
+:where(button) { height: 32px; padding: 0 12px; border: 0; border-radius: 7px; font: inherit; font-weight: 500; color: inherit; background: var(--field, #f3f4f5); } :where(button:hover) { background: var(--hover, #ebedef); } :where(button.primary) { color: var(--panel, #fff); background: var(--ink, #191b1e); }
+:where(input:not([type=checkbox], [type=radio], [type=range], [type=color]), select, textarea) { width: 100%; min-height: 32px; padding: 6px 9px; border: 0; border-radius: 7px; font: inherit; color: inherit; background: var(--field, #f3f4f5); }
+:where(:focus-visible) { outline: 2px solid var(--accent, #0a6cff); outline-offset: 1px; } :where(small) { color: var(--ink-3, #868c95); }

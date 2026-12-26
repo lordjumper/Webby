@@ -693,10 +693,15 @@
       else show(f % n);
     });
   };
+  // some Lottie files carry code (After Effects expressions). Where a page's rules don't let it run, as in the editor, the rest still plays
+  let evals;
+  const mayRun = () => { if (evals === undefined) { try { evals = !window.WEBBY_EDITOR && !!new Function('return 1')(); } catch { evals = false; } } return evals; };
+  const noCode = (v) => { if (v && typeof v === 'object') { if (typeof v.x === 'string' && 'k' in v && !mayRun()) delete v.x; Object.values(v).forEach(noCode); } return v; };
   features.lottie = (el) => {
     const o = { loop: true, mode: 'auto', ...opts(el, 'lottie') };
     if (!o.src || !window.lottie) return;
     const a = lottie.loadAnimation({ container: el, renderer: 'svg', loop: o.loop && o.mode === 'auto', autoplay: o.mode === 'auto' && !REDUCED, path: o.src });
+    const r = a.renderer, start = r.configAnimation; r.configAnimation = (d) => start.call(r, noCode(d));
     a.setSpeed(o.speed || 1);
     if (o.mode === 'hover') { el.addEventListener('pointerenter', () => a.goToAndPlay(0)); }
     const off = o.mode === 'scroll' ? onScroll(() => a.totalFrames && a.goToAndStop(progressOf(el) * (a.totalFrames - 1), true)) : null;
