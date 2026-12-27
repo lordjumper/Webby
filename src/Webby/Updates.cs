@@ -131,8 +131,10 @@ public static class Updates
         return CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(file), Convert.FromHexString(s.Sum));
     }
 
-    // setup files from earlier updates aren't needed once Webby has started again
-    public static void Clear()
+    // setup files from earlier updates aren't needed, but one waiting to be installed is
+    public static void Leftovers() { if (_getting is null && _got is null) Clear(); }
+
+    private static void Clear()
     {
         try { if (Directory.Exists(Folder)) foreach (var f in Directory.EnumerateFiles(Folder, "WebbySetup-*.exe")) File.Delete(f); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

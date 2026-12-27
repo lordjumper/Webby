@@ -26,6 +26,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         if (Quiet.Testing) Quiet.Away(this);
+        Tidy.Start();
+        Updates.Leftovers();
         _bridge = new Bridge(this);
         SourceInitialized += (_, _) => ApplyTheme(_bridge.IsDark());
         Loaded += async (_, _) => await InitAsync();
@@ -46,7 +48,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Bridge.DataDir, "WebView2"));
+            var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Bridge.DataDir, "WebView2"), new CoreWebView2EnvironmentOptions($"--disk-cache-size={Tidy.CacheLimit}"));
             await Web.EnsureCoreWebView2Async(env);
         }
         catch (WebView2RuntimeNotFoundException)
@@ -168,6 +170,7 @@ public partial class MainWindow : Window
         catch { }
         _readyToClose = true;
         _bridge.Dispose();
+        Tidy.Finish();
         _ = Dispatcher.BeginInvoke(Close);
     }
 

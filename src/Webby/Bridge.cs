@@ -53,7 +53,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
     private void SaveSettings()
     {
         Directory.CreateDirectory(DataDir);
-        Updates.Clear();
+        Updates.Leftovers();
         WriteAtomic(SettingsPath, Settings.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
@@ -197,13 +197,13 @@ public sealed class Bridge(MainWindow window) : IDisposable
                 var home = S("path") is { } p0 ? _opened.FirstOrDefault(x => SamePath(x, p0)) ?? throw new InvalidOperationException("That project isn't open.") : Project;
                 var saveJson = S("json")!;
                 var saveTo = await NamedAsync(home, saveJson);
-                try { new History(home).BeforeSave(saveTo); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                 await WriteAtomicAsync(saveTo, saveJson);
                 return true;
             case "history.list": return new History(Project).List();
             case "history.keep": return new History(Project).Keep(S("json")!, S("name"));
             case "history.read": return JsonNode.Parse(new History(Project).Read(S("id")!));
             case "history.rename": new History(Project).Rename(S("id")!, S("name")); return true;
+            case "history.delete": new History(Project).Delete(a["ids"]!.AsArray().Select(x => x!.GetValue<string>())); return true;
 
             case "assets.list": return ListAssets();
             case "assets.bring":

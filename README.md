@@ -42,7 +42,7 @@ Every template is an ordinary project, so you can take it apart and change all o
 | 🎥 **Video** | Save a page or animation as an MP4 or a GIF, in wide, square or tall |
 | 📱 **On your phone** | Scan a code to see the page on your phone. It updates as you edit |
 | 🧰 **Plugins** | Add your own panels, buttons and tools to Webby in plain JavaScript |
-| 🛟 **Safety net** | Undo, earlier versions of every project, and a check for hard-to-read text, broken links and phone problems |
+| 🛟 **Safety net** | Undo, copies of a project you can go back to, and a check for hard-to-read text, broken links and phone problems |
 
 ## Install
 

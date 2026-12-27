@@ -35,6 +35,24 @@ Name: desktopicon; Description: "Add a shortcut to the desktop"
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\ui"
 
+; these hold nothing of the person's own
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\ui"
+Type: filesandordirs; Name: "{localappdata}\Webby\WebView2"
+Type: filesandordirs; Name: "{localappdata}\Webby\ImportBrowser"
+Type: filesandordirs; Name: "{localappdata}\Webby\VideoBrowser"
+Type: filesandordirs; Name: "{localappdata}\Webby\Preview"
+Type: filesandordirs; Name: "{localappdata}\Webby\Phone"
+Type: filesandordirs; Name: "{localappdata}\Webby\Publish"
+Type: filesandordirs; Name: "{localappdata}\Webby\Import"
+Type: filesandordirs; Name: "{localappdata}\Webby\Video"
+Type: filesandordirs; Name: "{localappdata}\Webby\Packs"
+Type: filesandordirs; Name: "{localappdata}\Webby\PluginIn"
+Type: filesandordirs; Name: "{localappdata}\Webby\Update"
+Type: filesandordirs; Name: "{localappdata}\Webby\Tools"
+Type: files; Name: "{localappdata}\Webby\open.lock"
+Type: dirifempty; Name: "{localappdata}\Webby"
+
 [Files]
 Source: "..\dist\Webby\*"; DestDir: "{app}"; Excludes: "*.pdb,*.xml"; Flags: recursesubdirs ignoreversion
 
@@ -102,4 +120,11 @@ begin
   if (Step <> ssPostInstall) or HasWebView or WizardSilent then exit;
   if MsgBox('Webby needs a free Microsoft component called WebView2, which this PC does not have yet.' + #13#10#13#10 + 'Open Microsoft''s download page now? Choose "Evergreen Bootstrapper", run it, then start Webby.', mbConfirmation, MB_YESNO) = IDYES then
     ShellExec('open', PageUrl, '', '', SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+begin
+  if (Step <> usPostUninstall) or UninstallSilent or not DirExists(ExpandConstant('{localappdata}\Webby')) then exit;
+  if MsgBox('Also delete your Webby library, plugins, settings and saved sign-ins?' + #13#10#13#10 + 'Your projects and exported sites stay either way.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    DelTree(ExpandConstant('{localappdata}\Webby'), True, True, True);
 end;

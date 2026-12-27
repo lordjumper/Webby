@@ -17,27 +17,33 @@ export async function historyDialog() {
   const frame = h('iframe', { class: 'vh-frame', sandbox: 'allow-same-origin', tabIndex: -1, title: 'Picture of this version' }), side = h('div', { class: 'vh-list' }), about = h('div', { class: 'vh-about' });
   const show = () => {
     const p = project?.pages[pageIndex];
-    frame.srcdoc = p ? picture(p, project, 'desktop') : '';
+    frame.srcdoc = p ? picture(p, project, 'desktop') : ''; frame.hidden = !p;
     about.replaceChildren(...(project ? [h('strong', {}, picked.name || `${day(picked.at)}, ${time(picked.at)}`), project.pages.length > 1 ? select({ value: String(pageIndex), options: project.pages.map((x, i) => [String(i), x.name]), set: (v) => { pageIndex = +v; show(); } }) : h('span', {}, project.pages[0].name)] : [h('span', { class: 'dimtext' }, 'Pick a version to see it.')]));
   };
   const pick = async (v) => { picked = v; pageIndex = 0; draw(); project = await call('history.read', { id: v.id }); if (picked !== v) return; const i = project.pages.findIndex((p) => p.id === state.pageId); pageIndex = Math.max(0, i); show(); };
-  const naming = (v) => { const i = h('input', { class: 'in', value: v.name || '', placeholder: 'Name this version', onkeydown: (e) => { e.stopPropagation(); if (e.key === 'Enter') i.blur(); }, onblur: async () => { await call('history.rename', { id: v.id, name: i.value }); list = await call('history.list'); draw(); } }); return i; };
+  const naming = (v) => { const i = h('input', { class: 'in', value: v.name || '', placeholder: 'Name this copy', onkeydown: (e) => { e.stopPropagation(); if (e.key === 'Enter') i.blur(); }, onblur: async () => { await call('history.rename', { id: v.id, name: i.value }); list = await call('history.list'); draw(); } }); return i; };
+  const drop = async (gone) => {
+    await call('history.delete', { ids: gone.map((v) => v.id) }); list = await call('history.list');
+    if (gone.some((v) => v.id === picked?.id)) { picked = project = null; show(); }
+    draw(); toast(gone.length === 1 ? 'Moved that copy to the Recycle Bin.' : `Moved ${gone.length} copies to the Recycle Bin.`);
+  };
+  const clear = h('button', { class: 'btn small', hidden: true, onclick: () => drop(list.filter((v) => !v.name)).catch((e) => toast(e.message)) });
   let renaming = null;
   const draw = () => {
     let last = '';
-    side.replaceChildren(...(list.length ? list.flatMap((v) => { const d = day(v.at), head = d === last ? [] : [h('h3', {}, d)]; last = d; return [...head, h('div', { class: `vh ${picked?.id === v.id ? 'on' : ''}` }, renaming === v.id ? naming(v) : h('button', { class: 'grow', onclick: () => pick(v).catch((e) => toast(e.message)) }, h('strong', {}, v.name || time(v.at)), v.name ? h('small', {}, time(v.at)) : null), iconBtn('pencil', 'Name this version. Named ones are never tidied away', () => { renaming = v.id; draw(); renaming = null; side.querySelector('input')?.focus(); }, { size: 13 }))]; }) : [h('p', { class: 'hint pad' }, 'Nothing yet. Webby keeps a version every ten minutes while you work.')]));
+    side.replaceChildren(...(list.length ? list.flatMap((v) => { const d = day(v.at), head = d === last ? [] : [h('h3', {}, d)]; last = d; return [...head, h('div', { class: `vh ${picked?.id === v.id ? 'on' : ''}` }, renaming === v.id ? naming(v) : h('button', { class: 'grow', onclick: () => pick(v).catch((e) => toast(e.message)) }, h('strong', {}, v.name || time(v.at)), v.name ? h('small', {}, time(v.at)) : null), iconBtn('pencil', 'Rename this copy', () => { renaming = v.id; draw(); renaming = null; side.querySelector('input')?.focus(); }, { size: 13 }), iconBtn('trash-2', 'Delete this copy', () => drop([v]).catch((e) => toast(e.message)), { size: 13 }))]; }) : [h('p', { class: 'hint pad' }, 'Nothing yet. Save a copy before you try something big, and you can always come back to it.')]));
+    const loose = list.filter((v) => !v.name); clear.hidden = loose.length < 2; clear.textContent = `Delete the ${loose.length} without a name`;
   };
-  const keep = h('button', { class: 'btn small', onclick: async () => { await st.saveNow(); const id = await call('history.keep', { json: JSON.stringify(state.project, null, 1) }); list = await call('history.list'); renaming = id; draw(); renaming = null; side.querySelector('input')?.focus(); } }, icon('plus', 14), 'Keep this version');
+  const keep = h('button', { class: 'btn small', onclick: async () => { await st.saveNow(); const id = await call('history.keep', { json: JSON.stringify(state.project, null, 1) }); list = await call('history.list'); renaming = id; draw(); renaming = null; side.querySelector('input')?.focus(); } }, icon('plus', 14), 'Save a copy');
   draw(); show();
   // the picture of the page is always as wide as the space for it
   const shot = h('div', { class: 'vh-shot' }, frame); new ResizeObserver(([e]) => { const k = e.contentRect.width / 1440; if (k) Object.assign(frame.style, { transform: `scale(${k})`, marginBottom: `${-4200 * (1 - k)}px` }); }).observe(shot);
-  dialog('Versions', h('div', { class: 'vh-grid' }, h('div', { class: 'vh-side' }, keep, side), h('div', { class: 'vh-main' }, about, shot)), [['Close', () => {}], ['Go back to this version', async () => {
+  dialog('Versions', h('div', { class: 'vh-grid' }, h('div', { class: 'vh-side' }, keep, side, clear), h('div', { class: 'vh-main' }, about, shot)), [['Close', () => {}], ['Go back to this version', async () => {
     if (!project) { toast('Pick a version first.'); return false; }
     await restore(project);
   }, 'primary']], { width: 960 });
 }
 async function restore(project) {
-  await call('history.keep', { json: JSON.stringify(state.project, null, 1), name: `Before going back, ${time(Date.now())}` });
   st.replace(clone(project));
   const have = new Set(state.assets.map((a) => a.path)), gone = new Set([...JSON.stringify(project).matchAll(/assets\/[\w./ -]+?\.\w{2,5}(?=["')\\])/g)].map((m) => m[0]).filter((a) => !have.has(a)));
   toast(gone.size ? `Went back. ${gone.size} file${gone.size > 1 ? 's' : ''} it used ${gone.size > 1 ? 'have' : 'has'} since been deleted; look in the Recycle Bin.` : 'Went back to that version.', ['Undo', st.doUndo]);

@@ -5,13 +5,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Microsoft.VisualBasic.FileIO;
 
 namespace Webby;
 
 public sealed partial class History(string project)
 {
     private const string Stamp = "yyyyMMdd-HHmmss-fff";
-    private static readonly TimeSpan Between = TimeSpan.FromMinutes(Environment.GetEnvironmentVariable("WEBBY_TEST") is null ? 10 : 0);
     private string Dir => Path.Combine(project, ".webby", "versions");
     private string NamesPath => Path.Combine(Dir, "names.json");
 
@@ -26,17 +26,10 @@ public sealed partial class History(string project)
         [.. new DirectoryInfo(Dir).EnumerateFiles("*.gz").Select(f => (Id: Path.GetFileNameWithoutExtension(f.Name), File: f))
             .Where(x => Id().IsMatch(x.Id)).Select(x => (x.Id, DateTime.ParseExact(x.Id, Stamp, CultureInfo.InvariantCulture), x.File)).OrderByDescending(x => x.Item2)];
 
-    public void BeforeSave(string current)
-    {
-        if (!File.Exists(current)) return;
-        var last = All().FirstOrDefault();
-        if (last.File is not null && DateTime.Now - last.At < Between) return;
-        Keep(File.ReadAllText(current), null);
-    }
-
     public string Keep(string json, string? name)
     {
         Directory.CreateDirectory(Dir);
+        foreach (var f in Directory.EnumerateFiles(Dir, "*.gz.tmp")) File.Delete(f); // a copy that was cut off
         var last = All().FirstOrDefault();
         string id;
         if (last.File is not null && Hash(Unpack(last.File.FullName)) == Hash(json)) id = last.Id;
@@ -50,7 +43,6 @@ public sealed partial class History(string project)
             File.Move(PathOf(id) + ".tmp", PathOf(id));
         }
         if (name is not null) { var n = Names(); n[id] = name; WriteNames(n); }
-        Prune();
         return id;
     }
 
@@ -87,17 +79,14 @@ public sealed partial class History(string project)
         return r.ReadToEnd();
     }
 
-    // all from the last day, daily for a month, then weekly; named ones are kept
-    private void Prune()
+    public void Delete(IEnumerable<string> ids)
     {
-        var names = Names();
-        var kept = new HashSet<string>();
-        foreach (var v in All().Where(v => !names.ContainsKey(v.Id)))
+        var n = Names();
+        foreach (var id in ids)
         {
-            var age = DateTime.Now - v.At;
-            if (age < TimeSpan.FromDays(1)) continue;
-            var slot = age < TimeSpan.FromDays(30) ? v.At.ToString("yyyyMMdd") : $"w{v.At.Year}-{ISOWeek.GetWeekOfYear(v.At)}";
-            if (!kept.Add(slot)) v.File.Delete();
+            var path = PathOf(id);
+            if (File.Exists(path)) FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+            if (n.Remove(id)) WriteNames(n);
         }
     }
 }
