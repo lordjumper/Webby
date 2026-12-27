@@ -51,6 +51,8 @@ Every template is an ordinary project, so you can take it apart and change all o
 
 Needs 64-bit Windows 10 (1809 or later) or Windows 11. The setup file isn't signed yet, so Windows may show a warning: choose **More info**, then **Run anyway**.
 
+After that, Webby tells you when there’s a new version and can install it for you. It checks each download against the checksum on GitHub before running it.
+
 ## Keys and passwords
 
 - Webby doesn't host your site or its data. It connects to services you already use.

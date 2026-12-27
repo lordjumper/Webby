@@ -47,8 +47,43 @@ Filename: "{app}\Webby.exe"; Description: "Open Webby"; Flags: nowait postinstal
 
 [Code]
 const
+  // Webby starts the setup with its own process number when it updates itself
+  Synchronize = $00100000;
   Client = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
   PageUrl = 'https://developer.microsoft.com/microsoft-edge/webview2/';
+
+function OpenProcess(Access: DWORD; Inherit: BOOL; Id: DWORD): THandle; external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Ms: DWORD): DWORD; external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL; external 'CloseHandle@kernel32.dll stdcall';
+
+function Updating: Integer;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:UPDATE|0}'), 0);
+end;
+
+var StillOpen: Boolean;
+
+// let the open copy save and close first
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var Old: THandle;
+begin
+  Result := '';
+  if Updating = 0 then exit;
+  Old := OpenProcess(Synchronize, False, Updating);
+  if Old = 0 then exit;
+  StillOpen := WaitForSingleObject(Old, 60000) <> 0;
+  if StillOpen then Result := 'Webby is still open.';
+  CloseHandle(Old);
+end;
+
+// open Webby again, updated or not
+procedure DeinitializeSetup;
+var Code: Integer; App: String;
+begin
+  if (Updating = 0) or StillOpen then exit;
+  try App := ExpandConstant('{app}\Webby.exe'); except exit; end;
+  if FileExists(App) then Exec(App, '', '', SW_SHOWNORMAL, ewNoWait, Code);
+end;
 
 function HasVersion(Root: Integer; Key: String): Boolean;
 var V: String;

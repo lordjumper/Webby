@@ -53,6 +53,7 @@ public sealed class Bridge(MainWindow window) : IDisposable
     private void SaveSettings()
     {
         Directory.CreateDirectory(DataDir);
+        Updates.Clear();
         WriteAtomic(SettingsPath, Settings.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
@@ -171,6 +172,15 @@ public sealed class Bridge(MainWindow window) : IDisposable
                 Settings["prefs"] = a["prefs"]?.DeepClone(); SaveSettings();
                 return true;
             case "update.check": return await Updates.CheckAsync();
+            case "update.get":
+                await Updates.GetAsync(p => window.Tell(new JsonObject { ["event"] = "update", ["done"] = p }));
+                return true;
+            case "update.stop": Updates.Stop(); return true;
+            // the setup waits for this copy to close, then opens the new one
+            case "update.install":
+                await Updates.InstallAsync();
+                _ = window.Dispatcher.BeginInvoke(window.Close);
+                return true;
             case "update.page":
                 if (!Quiet.Testing) OpenUrl(Updates.Page);
                 return Updates.Page;
