@@ -104,7 +104,7 @@
     }
     T?.begin([...vars.values()], str);
     const el = (n, ctx, k = 'el') => { const q = n.p[k], c = ctx?.copy; return !q ? null : (c && (c.matches(q) ? c : c.querySelector(q))) || document.querySelector(q); };
-    const makes = new Map(), fns = new Map(), done = new Set(), turn = new Map(), pauses = new Map();
+    const drawn = new WeakMap(), asked = new WeakMap(), opened = new Map(), makes = new Map(), fns = new Map(), done = new Set(), turn = new Map(), pauses = new Map();
     for (const [id, make] of Object.entries(own)) try { fns.set(id, make(goes)); } catch (e) { console.error('Webby logic: a custom step could not start.', e); }
     const AS = { money: (v) => FORMATS.money(v, ''), commas: FORMATS.commas, percent: FORMATS.percent, clock: FORMATS.clock, whole: (v) => Math.round(num(v)), capitals: (v) => str(v).toUpperCase() };
     // {total} is a value, and {total as money} is the same value made nice to read
@@ -213,10 +213,20 @@
       make: (n, g, ctx) => makeCopy(n, g, ctx),
       empty: (n, g, ctx) => { const e = el(n, ctx), op = n.p.op || 'all'; if (!e) return; if (op === 'it') return void drop(ctx.copy && isCopied(e) ? ctx.copy : e); const l = isCopied(e) ? copiesOf(original(el(n, null))) : [...e.children].filter((x) => !x.hasAttribute('data-original')); (op === 'last' ? l.slice(-1) : l).forEach(drop); },
       look: (n, g, ctx) => {
-        const e = el(n, ctx), op = n.p.op || 'x', v = num(g('v')); if (!e) return; const pos = (e.style.translate || '0px 0px').split(' '), [k, to] = { x: ['translate', `${v}px ${pos[1] || '0px'}`], y: ['translate', `${pos[0]} ${v}px`], size: ['scale', String(v / 100)], turn: ['rotate', `${v}deg`], fade: ['opacity', String(Math.min(1, Math.max(0, v / 100)))], w: ['width', `${v}px`], h: ['height', `${v}px`] }[op];
+        const e = el(n, ctx), op = n.p.op || 'x', v = num(g('v')); if (!e) return; const pos = (e.style.translate || '0px 0px').split(' '), [k, to] = { x: ['translate', `${v}px ${pos[1] || '0px'}`], y: ['translate', `${pos[0]} ${v}px`], size: ['scale', String(v / 100)], turn: ['rotate', `${v}deg`], fade: ['opacity', String(Math.min(1, Math.max(0, v / 100)))], w: ['width', `${v}px`], wp: ['width', `${Math.max(0, v)}%`], h: ['height', `${v}px`] }[op];
         const was = getComputedStyle(e)[k]; e.style[k] = to; e.animate?.([{ [k]: was === 'none' ? { translate: '0px 0px', scale: '1', rotate: '0deg' }[k] : was }, { [k]: to }], { duration: CALM ? 0 : Math.min(60, num(n.p.s ?? 0.3)) * 1000, easing: 'cubic-bezier(.2,.8,.3,1)' });
       },
-      picture: (n, g, ctx) => { const e = el(n, ctx), u = safeFile(g('v')); if (!e || !u) return; const i = e.matches('img') ? e : e.querySelector('img'); if (i) { i.removeAttribute('srcset'); i.closest('picture')?.querySelectorAll('source').forEach((s) => s.remove()); i.src = u; } else e.style.backgroundImage = `url("${u.replace(/["\\\n]/g, encodeURIComponent)}")`; },
+      picture: (n, g, ctx) => {
+        const e = el(n, ctx), u = safeFile(g('v')), spare = !!n.p.b || feed.has(`${n.id}.b`); if (!e || (!u && !spare)) return; const i = e.matches('img') ? e : e.querySelector('img'), at = i || e;
+        if (!drawn.has(at)) drawn.set(at, i ? i.getAttribute('src') || '' : e.style.backgroundImage);
+        const back = (x) => { e.style.backgroundImage = `url("${x.replace(/["\\\n]/g, encodeURIComponent)}")`; }, me = {}; asked.set(at, me); if (i) { i.onerror = null; i.removeAttribute('srcset'); i.closest('picture')?.querySelectorAll('source').forEach((s) => s.remove()); }
+        if (!spare) { if (i) i.src = u; else back(u); return; }
+        // the first that loads, then the one in the design
+        const rest = [u, safeFile(g('b'))].filter(Boolean), own = drawn.get(at);
+        if (i) { const next = () => { const x = rest.shift(); if (!x) i.onerror = null; if (x || own) i.src = x || own; else i.removeAttribute('src'); }; i.onerror = next; next(); return; }
+        const next = () => { if (asked.get(at) !== me) return; const x = rest.shift(); if (!x) { e.style.backgroundImage = own; return; } const t = new Image(); t.onload = () => { if (asked.get(at) === me) back(x); }; t.onerror = next; t.src = x; }; next();
+      },
+      link: (n, g, ctx) => { const e = el(n, ctx), a = e?.matches('a') ? e : e?.querySelector('a'), u = safeUrl(g('v')); if (a && u) a.href = u; },
       media: (n, g, ctx) => { const e = el(n, ctx), m = e?.matches('video,audio') ? e : e?.querySelector('video,audio'), op = n.p.op || 'flip'; if (!m) return; if (op === 'again') m.currentTime = 0; if (op === 'pause' || (op === 'flip' && !m.paused)) m.pause(); else m.play().catch(() => {}); },
       fetch: async (n, g, ctx) => {
         const key = `${n.id}.out`, u = safeUrl(g('url'), /^https?:$/); ctx.out[key] = ''; if (!u) return 'failed';
@@ -261,7 +271,12 @@
       focus: (n, g, ctx) => { const e = el(n, ctx); if (!e) return; if (n.p.op === 'clear') write(e, ''); e.focus(); if (e.matches('textarea,input') && typeof e.value === 'string') { const a = g('at'), k = a === '' ? e.value.length : within(a, e.value.length); try { e.setSelectionRange(k, k); } catch { } } },
       scroll: (n, g, ctx) => { el(n, ctx)?.scrollIntoView({ behavior: CALM ? 'auto' : 'smooth', block: 'center' }); },
       sound: (n, g) => { if (n.p.op !== 'own') return sound(n.p.op || 'good'); const u = safeFile(g('v')); if (u) new Audio(u).play().catch(() => {}); },
-      go: (n, g) => { if (n.p.to === 'again') return location.reload(); let u; try { u = new URL(n.p.to === 'url' ? str(g('url')).trim() : n.p.to || '', location.href); } catch { return; } if (/^(https?|mailto|tel|file):$/.test(u.protocol) && (u.protocol !== 'file:' || location.protocol === 'file:')) location.href = u.href; },
+      go: (n, g) => { if (n.p.to === 'again') return location.reload(); let u; try { u = new URL(n.p.to === 'url' ? str(g('url')).trim() : n.p.to || '', location.href); } catch { return; } if (/^(https?|mailto|tel|file):$/.test(u.protocol) && (u.protocol !== 'file:' || location.protocol === 'file:')) {
+        const where = n.p.where; if (where !== 'tab' && where !== 'window') { location.href = u.href; return; } if (where === 'tab') { window.open(u.href, '_blank', 'noopener'); return; }
+        // the same step uses its window again. Clearing opener stops the other page from steering this one
+        const was = opened.get(n.id); if (was && !was.closed) { was.location.href = u.href; was.focus(); return; } const size = (k, d) => Math.min(4000, Math.max(100, Math.round(num(g(k))) || d));
+        const w = window.open(u.href, '_blank', `popup,width=${size('w', 520)},height=${size('h', 400)}`); if (w) { w.opener = null; opened.set(n.id, w); }
+      } },
       typing: async (n, g, ctx) => {
         const v = vars.get(n.p.var), key = str(feed.has(`${n.id}.key`) || n.p.key ? g('key') : ctx.pressed ?? ''), most = within(g('n'), 1000) || 5; if (!v) return 'stop';
         const now = [...str(v.now)];
