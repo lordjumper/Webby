@@ -65,7 +65,12 @@ export function num({ label = '', title, value = '', ph = '', unit = 'px', step 
 export function seg({ value, options, set, off = true }) {
   return h('div', { class: 'seg', role: 'group' }, options.map(([v, ic, title]) => h('button', { class: v === value ? 'on' : '', title, 'aria-label': title, 'aria-pressed': String(v === value), onclick: () => set(v === value && off ? '' : v) }, ic ? icon(ic, 15) : title)));
 }
-export function select({ value = '', options, set, ph }) {
+export function select({ value = '', options, set, ph, whole }) {
+  // a long list only gets its choices once someone reaches for it, so a screen full of them opens quickly
+  if (options.length > 24 && !whole) {
+    const few = options.filter((o) => (Array.isArray(o) ? o[0] === value || o[1] === ph : o === value || o === ph)), el = select({ value, options: few, set, ph, whole: true }), on = ['pointerenter', 'pointerdown', 'focus'];
+    const fill = () => { on.forEach((t) => el.removeEventListener(t, fill)); const v = el.value; el.replaceChildren(...select({ value, options, set, ph, whole: true }).childNodes); el.value = v; }; on.forEach((t) => el.addEventListener(t, fill)); return el;
+  }
   const known = options.some((o) => (Array.isArray(o) ? o[0] : o) === value);
   // when what's in use now is one of the choices, show that one instead of listing it twice
   const now = value === '' && ph !== undefined ? options.find((o) => (Array.isArray(o) ? o[1] : o) === ph) : null;

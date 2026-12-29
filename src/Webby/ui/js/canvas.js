@@ -99,9 +99,10 @@ function build(node, parent, seen) {
   return c.el;
 }
 function place(host, kids) {
-  let cur = [...host.children].filter((e) => e.dataset?.w);
-  cur.filter((e) => !kids.includes(e)).forEach((e) => e.remove());
-  kids.forEach((k, i) => { cur = [...host.children].filter((e) => e.dataset?.w); if (cur[i] !== k) host.insertBefore(k, cur[i] || null); });
+  const keep = new Set(kids), next = (e) => { while (e && !e.dataset?.w) e = e.nextElementSibling; return e || null; };
+  for (const e of [...host.children]) if (e.dataset?.w && !keep.has(e)) e.remove();
+  let at = next(host.firstElementChild);
+  for (const k of kids) { if (k === at) at = next(at.nextElementSibling); else host.insertBefore(k, at); }
 }
 function mountLive(c, d, node) {
   for (const name of LIVE) {

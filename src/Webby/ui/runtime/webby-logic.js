@@ -119,7 +119,12 @@
       const only = /^\{([^{}]+)\}$/.exec(t.trim()), v = only && lookup(only[1], more); if (v) return v.now;
       return t.replace(/\{([^{}]+)\}/g, (all, name) => { const x = lookup(name, more); return x ? str(x.now) : all; });
     };
-    const get = (n, k, ctx) => { const f = feed.get(`${n.id}.${k}`); if (!f) return fill(n.p[k]); const v = value(nodes.get(f[0]), f[1], ctx); T?.carry(f[0], f[1], n.id, k, v); return v; };
+    const get = (n, k, ctx) => { const f = feed.get(`${n.id}.${k}`); if (!f) return fill(n.p[k]); let v = value(nodes.get(f[0]), f[1], ctx); const as = n.p[`${k}>as`]; if (as) v = fill(as, { this: v }); T?.carry(f[0], f[1], n.id, k, v); return v; };
+    // a step that does several of the same thing: each part looks like a step of its own, and reads its own boxes
+    const CHECK = ['a', 'op', 'b'], MORE = { set: ['var', 'op', 'n', 'v'], text: ['el', 'v'], show: ['el', 'op'], class: ['el', 'op', 'v'], able: ['el', 'op'], setrow: ['col', 'op', 'v'], if: CHECK, test: CHECK }, split = new Map();
+    const partsOf = (n) => { let l = split.get(n.id); if (!l) split.set(n.id, l = [n, ...Array.from({ length: n.p.more || 0 }, (_, i) => ({ ...n, nth: i + 2, p: { ...n.p, ...Object.fromEntries(MORE[n.t].map((k) => [k, n.p[`${k}_${i + 2}`]])) } }))]); return l; };
+    const reads = (n, p, ctx) => (k) => get(n, p.nth && MORE[n.t].includes(k) ? `${k}_${p.nth}` : k, ctx);
+    const holds = (n, ctx) => { const ok = (p) => { const g = reads(n, p, ctx); return !!TESTS[p.p.op || 'is'](g('a'), g('b')); }; return n.p.all === 'any' ? partsOf(n).some(ok) : partsOf(n).every(ok); };
     const value = (n, port, ctx) => {
       if (!n) return '';
       if (`${n.id}.${port}` in ctx.out) return ctx.out[`${n.id}.${port}`];
@@ -129,7 +134,7 @@
     };
     const VALUES = {
       value: (n) => vars.get(n.p.var)?.now ?? '', words: (n, g) => { const v = n.p.v ?? ''; return typeof v === 'string' && /\{this[ .}]/i.test(v) ? fill(v, { this: g('x') }) : g('v'); }, field: (n, g, ctx) => { const v = read(el(n, ctx)); return typeof v === 'object' ? Object.values(v).join(', ') : v; },
-      math: (n, g) => MATHS[n.p.op || 'add'](num(g('a')), num(g('b'))), test: (n, g) => !!TESTS[n.p.op || 'is'](g('a'), g('b')),
+      math: (n, g) => MATHS[n.p.op || 'add'](num(g('a')), num(g('b'))), test: (n, g, ctx) => holds(n, ctx),
       both: (n, g) => (n.p.op === 'or' ? yes(g('a')) || yes(g('b')) : n.p.op === 'not' ? !yes(g('a')) : yes(g('a')) && yes(g('b'))),
       random: (n, g) => { const a = Math.ceil(num(g('a'))), b = Math.floor(num(g('b'))); return Math.min(a, b) + Math.floor(Math.random() * (Math.abs(b - a) + 1)); },
       change: (n, g) => WORDS[n.p.op || 'upper'](str(g('v')), g('n'), g('m')), format: (n, g) => FORMATS[n.p.op || 'money'](g('v'), g('n')), limit: (n, g) => Math.max(num(g('a')), Math.min(num(g('b')), num(g('v')))),
@@ -150,7 +155,7 @@
     // ---- tables
     const rowsOf = (n) => { const v = vars.get(n.p.var); return v?.type === 'table' ? v.now : []; }, at = (l, id, by) => (by === 'n' ? (Number(id) >= 1 && Number(id) <= l.length ? Math.floor(Number(id)) - 1 : -1) : l.findIndex((r) => r.id === str(id)));
     const found = (n, g) => {
-      let l = rowsOf(n); const c = n.p.col, op = n.p.op || 'is', v = ['yes', 'no'].includes(op) || !c ? '' : g('v');
+      let l = rowsOf(n); const c = n.p.col, op = n.p.op || 'is', v = ['yes', 'no', 'empty', 'full'].includes(op) || !c ? '' : g('v');
       if (c) l = l.filter((r) => (c === '*' ? Object.keys(r).filter((k) => k !== 'id').some((k) => TESTS[op](r[k], v)) : TESTS[op](part(r, c) ?? '', v)));
       const by = n.p.by; return by ? [...l].sort((a, b) => { const x = part(a, by) ?? '', y = part(b, by) ?? ''; return numeric(x) && numeric(y) ? num(x) - num(y) : str(x).localeCompare(str(y), undefined, { numeric: true, sensitivity: 'base' }); }) : l;
     };
@@ -158,7 +163,7 @@
     const seatRow = (l, row, op, to) => { const i = at(l, to), k = op === 'start' ? 0 : op === 'end' || i < 0 ? l.length : op === 'after' ? i + 1 : i; return [...l.slice(0, k), row, ...l.slice(k)]; };
     const TABLES = {
       addrow: (l, n, g, ctx) => { const row = { ...Object.fromEntries((n.p.cols || []).map((c) => [c, g(`c_${c}`)])), id: newId() }; ctx.out[`${n.id}.id`] = row.id; return seatRow(l, row, n.p.op || 'end', ['after', 'before'].includes(n.p.op) ? g('at') : ''); },
-      setrow: (l, n, g) => { const i = at(l, g('id'), n.p.find), c = n.p.col || 'id'; if (i < 0 || c === 'id') return l; const was = part(l[i], c) ?? ''; return l.map((r, k) => (k === i ? { ...r, [c]: n.p.op === 'flip' ? !yes(was) : n.p.op === 'add' ? num(was) + num(g('v')) : g('v') } : r)); },
+      setrow: (l, n, g) => { const i = at(l, g('id'), n.p.find), c = n.p.col || 'id'; if (i < 0 || c === 'id') return l; const was = part(l[i], c) ?? ''; return l.map((r, k) => (k === i ? { ...r, [c]: n.p.op === 'flip' ? !yes(was) : n.p.op === 'add' ? num(was) + num(g('v')) : n.p.op === 'sub' ? num(was) - num(g('v')) : n.p.op === 'append' ? (Array.isArray(was) ? [...was, g('v')] : str(was) + str(g('v'))) : g('v') } : r)); },
       moverow: (l, n, g) => { const id = g('id'), i = at(l, id), op = n.p.op || 'before'; if (i < 0) return l; const rest = l.filter((_, k) => k !== i); if (op === 'up' || op === 'down') { const k = Math.max(0, Math.min(rest.length, i + (op === 'up' ? -1 : 1))); return [...rest.slice(0, k), l[i], ...rest.slice(k)]; } const to = ['before', 'after'].includes(op) ? g('to') : ''; return str(to) === str(id) ? l : seatRow(rest, l[i], op, to); },
       cutrow: (l, n, g) => { const v = g('v'), c = n.p.col || 'id'; return l.filter((r) => !same(part(r, c) ?? '', v)); },
     };
@@ -173,10 +178,12 @@
       const hidden = getComputedStyle(e).display === 'none'; e.classList.toggle('is-hidden', !on); e.classList.toggle('is-shown', on);
       if (on && hidden) e.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: CALM ? 0 : 200 });
     };
-    const isCopied = (e) => all.some((n) => n.t === 'make' && n.p.el && e.matches(n.p.el));
+    let copying = null; const isCopied = (e) => (copying ||= all.filter((n) => n.t === 'make' && n.p.el)).some((n) => e.matches(n.p.el));
     const placeOf = (e, it) => { const c = it.closest('[data-copy]'); if (c && (e === c || !e.contains(c) || e.contains(c))) return copiesOf(c.webbyOf).indexOf(c) + 1; let k = it; while (k && k.parentElement !== e) { if (k === e) return [...(e.parentElement?.children || [])].indexOf(e) + 1; k = k.parentElement; } return k ? [...e.children].indexOf(k) + 1 : 0; };
     const seat = (it) => { const c = it.closest('[data-copy]'); return { tag: c ? c.webbyTag : '', copy: c }; };
     let refocus = null;
+    // the steps that listen to something in here, looked up once and not for every copy
+    const heard = new Map(), heardIn = (o) => { let l = heard.get(o); if (!l) heard.set(o, l = all.filter((m) => EVENTS[m.t] && m.p.el && (o.matches(m.p.el) || originals.get(o).querySelector(m.p.el)))); return l; };
     function makeCopy(n, g, ctx) {
       const o = original(el(n, null)); if (!o) return; const c = originals.get(o).cloneNode(true), list_ = copiesOf(o), item = g('item'), more = { ...(isRow(item) ? Object.fromEntries(Object.entries(item).map(([k, v]) => [low(k), v])) : {}), item, number: list_.length + 1 };
       c.setAttribute('data-copy', ''); c.webbyOf = o; c.webbyTag = g('tag') !== '' ? g('tag') : isRow(item) ? item.id : list_.length + 1;
@@ -184,17 +191,18 @@
       for (const e of [c, ...c.querySelectorAll('*')]) for (const a of ['value', 'placeholder', 'alt', 'title', 'aria-label', 'src', 'href']) { const v = e.getAttribute(a); if (!v || !/\{|%7B/i.test(v)) continue; const now = str(fill(v.replace(/%7B/gi, '{').replace(/%7D/gi, '}'), more)); if (a === 'src') e.setAttribute(a, safeFile(now)); else if (a === 'href') e.setAttribute(a, safeUrl(now) || '#'); else { e.setAttribute(a, now); if (a === 'value') e.value = now; } }
       (list_.at(-1) || o).after(c);
       // the same clicks work in the copy
-      for (const m of all) if (EVENTS[m.t] && m.p.el) for (const e of o.matches(m.p.el) ? [c] : [...c.querySelectorAll(m.p.el)]) EVENTS[m.t](m, e);
+      for (const m of heardIn(o)) for (const e of o.matches(m.p.el) ? [c] : c.querySelectorAll(m.p.el)) EVENTS[m.t](m, e);
       if (refocus && refocus.o === o && String(refocus.tag) === String(c.webbyTag)) { walkTo(c, refocus.path)?.focus?.({ preventScroll: true }); refocus = null; }
       ctx.copy = c;
     }
     function drop(e) { const f = document.activeElement; if (e.hasAttribute('data-copy') && f && e.contains(f)) { const p = pathIn(e, f); if (p) { refocus = { o: e.webbyOf, tag: e.webbyTag, path: p }; setTimeout(() => { refocus = null; }, 500); } } e.remove(); }
     async function put(v, to, ctx) {
       if (!v) return;
-      const was = JSON.stringify(v.now); v.now = v.kind(to);
-      if (JSON.stringify(v.now) === was) return;
+      // only lists and tables need writing out to see whether they changed
+      const old = v.now, plain = (x) => x === null || typeof x !== 'object'; v.now = v.kind(to); let text;
+      if (plain(old) && plain(v.now) ? Object.is(old, v.now) : (text = JSON.stringify(v.now)) === JSON.stringify(old)) return;
       T?.put(v.id, v.name, v.now, ctx.run);
-      if (v.keep) try { localStorage.setItem(v.key, JSON.stringify(v.now)); } catch { }
+      if (v.keep) try { localStorage.setItem(v.key, text ?? JSON.stringify(v.now)); } catch { }
       for (const id of watch.get(v.id) || []) await follow(id, 'out', { ...ctx, out: { ...ctx.out, [`${id}.value`]: v.now } });
     }
     const CHANGE = {
@@ -202,8 +210,10 @@
       pop: (v) => (Array.isArray(v.now) ? v.now.slice(0, -1) : [...str(v.now)].slice(0, -1).join('')), drop: (v, x) => list(v.now).filter((y) => !same(x, y)), put: (v, x, n) => { const l = [...list(v.now)], i = num(n) - 1; if (i >= 0 && i < 100000) { while (l.length < i) l.push(''); l[i] = x; } return l; }, cut: (v, x, n) => list(v.now).filter((_, i) => i !== num(n) - 1), flip: (v) => !yes(v.now), reset: (v) => (Array.isArray(v.start) ? [...v.start] : v.start),
     };
     // each step returns the way out to follow
+    // a table is saved so that Open a file can read it back
+    const asFile = (v) => (isRow(v) || (Array.isArray(v) && v.some((x) => typeof x === 'object')) ? JSON.stringify(v, null, 2) : str(v));
     const STEPS = {
-      if: (n, g) => (TESTS[n.p.op || 'is'](g('a'), g('b')) ? 'yes' : 'no'),
+      if: (n, g, ctx) => (holds(n, ctx) ? 'yes' : 'no'),
       repeat: async (n, g, ctx) => { const k = within(g('n'), 10000); for (let i = 1; i <= k && !ctx.run.over; i++) { ctx.out[`${n.id}.count`] = i; await follow(n.id, 'each', ctx); if (ctx.brk) { ctx.brk = false; break; } } return 'done'; },
       each: async (n, g, ctx) => { let i = 0; for (const x of [...list(g('v'))]) { if (ctx.run.over) break; ctx.out[`${n.id}.item`] = x; ctx.out[`${n.id}.count`] = ++i; await follow(n.id, 'each', ctx); if (ctx.brk) { ctx.brk = false; break; } } return 'done'; },
       break: (n, g, ctx) => { ctx.brk = true; return 'stop'; },
@@ -233,9 +243,9 @@
       link: (n, g, ctx) => { const e = el(n, ctx), a = e?.matches('a') ? e : e?.querySelector('a'), u = safeUrl(g('v')); if (a && u) a.href = u; },
       media: (n, g, ctx) => { const e = el(n, ctx), m = e?.matches('video,audio') ? e : e?.querySelector('video,audio'), op = n.p.op || 'flip'; if (!m) return; if (op === 'again') m.currentTime = 0; if (op === 'pause' || (op === 'flip' && !m.paused)) m.pause(); else m.play().catch(() => {}); },
       fetch: async (n, g, ctx) => {
-        const key = `${n.id}.out`, u = safeUrl(g('url'), /^https?:$/); ctx.out[key] = ''; if (!u) return 'failed';
+        const key = `${n.id}.out`, u = safeUrl(g('url'), /^https?:$/), how = { send: 'POST', put: 'PUT', delete: 'DELETE' }[n.p.op], says = how && how !== 'DELETE'; ctx.out[key] = ''; ctx.out[`${n.id}.status`] = 0; if (!u) return 'failed';
         try {
-          const a = new AbortController(), t = setTimeout(() => a.abort(), 20000), v = n.p.op === 'send' ? g('v') : null, res = await fetch(u, { signal: a.signal, ...(n.p.op === 'send' ? { method: 'POST', headers: { 'content-type': typeof v === 'string' && !/^[{[]/.test(v.trim()) ? 'text/plain' : 'application/json' }, body: typeof v === 'string' ? v : JSON.stringify(v) } : {}) }), body = await res.text(); clearTimeout(t); ctx.run.left = LIMIT;
+          const a = new AbortController(), t = setTimeout(() => a.abort(), 20000), v = says ? g('v') : null, res = await fetch(u, { signal: a.signal, ...(how ? { method: how } : {}), ...(says ? { headers: { 'content-type': typeof v === 'string' && !/^[{[]/.test(v.trim()) ? 'text/plain' : 'application/json' }, body: typeof v === 'string' ? v : JSON.stringify(v) } : {}) }), body = await res.text(); clearTimeout(t); ctx.run.left = LIMIT; ctx.out[`${n.id}.status`] = res.status;
           let x = body; try { x = JSON.parse(body); } catch { }
           for (const k of str(n.p.path).split('.').map((q) => q.trim()).filter(Boolean)) x = Array.isArray(x) && !/^\d+$/.test(k) ? x.map((q) => q?.[k]) : x?.[k];
           ctx.out[key] = x ?? ''; return res.ok ? 'out' : 'failed';
@@ -259,9 +269,14 @@
       },
       wait: async (n, g, ctx) => { await sleep(Math.min(864e5, Math.max(0, num(g('n')) * 1000))); ctx.run.left = LIMIT; },
       call: async (n, g, ctx) => { for (const id of called.get(low(n.p.name)) || []) await follow(id, 'out', ctx); },
-      ...Object.fromEntries(Object.entries(TABLES).map(([k, f]) => [k, (n, g, ctx) => { const v = vars.get(n.p.var); return v?.type === 'table' ? put(v, f(v.now, n, g, ctx), ctx).then(() => 'out') : 'out'; }])),
+      ...Object.fromEntries(Object.entries(TABLES).map(([k, f]) => [k, (n, g, ctx) => { const v = vars.get(n.p.var); return v?.type === 'table' ? put(v, MORE[k] ? partsOf(n).reduce((l, p) => f(l, p, reads(n, p, ctx), ctx), v.now) : f(v.now, n, g, ctx), ctx).then(() => 'out') : 'out'; }])),
       onecopy: (n, g, ctx) => { const e = el(n, null), o = e && isCopied(e) ? original(e) : null, c = o && copiesOf(o).find((x) => str(x.webbyTag) === str(g('tag'))); if (!c) return 'none'; ctx.copy = c; return 'out'; },
-      savefile: (n, g) => { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([str(g('v'))], { type: 'text/plain;charset=utf-8' })); a.href = u; a.download = str(g('name')).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').trim().slice(0, 120) || 'file.txt'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); },
+      openfile: (n, g, ctx) => new Promise((done) => {
+        const i = document.createElement('input'), end = (way, text = '', name = '') => { let x = text; try { if (/^\s*[[{]/.test(text)) x = JSON.parse(text); } catch { } ctx.out[`${n.id}.out`] = x; ctx.out[`${n.id}.name`] = name; ctx.run.left = LIMIT; i.remove(); done(way); };
+        i.type = 'file'; i.accept = '.txt,.json,.csv,.md,text/*,application/json'; i.style.display = 'none'; i.oncancel = () => end('none');
+        i.onchange = async () => { const f = i.files[0]; if (!f || f.size > 2e7) { if (f) toast('That file is too big.'); return end('none'); } try { end('out', await f.text(), f.name); } catch { end('none'); } }; document.body.append(i); i.click();
+      }),
+      savefile: (n, g) => { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([asFile(g('v'))], { type: 'text/plain;charset=utf-8' })); a.href = u; a.download = str(g('name')).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').trim().slice(0, 120) || 'file.txt'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); },
       set: (n, g, ctx) => { const v = vars.get(n.p.var); return v && put(v, CHANGE[n.p.op || 'set'](v, g('v'), g('n')), ctx).then(() => 'out'); },
       show: (n, g, ctx) => { const e = el(n, ctx); if (e) sight(e, n.p.op === 'flip' ? getComputedStyle(e).display === 'none' : n.p.op !== 'hide'); },
       // things that get copied are left alone: the original stays hidden, and its copies go with the box they're in
@@ -306,7 +321,7 @@
       const n = nodes.get(id), f = n && STEPS[n.t]; if (!f || ctx.run.over || ctx.brk) return;
       const hold = T?.step(id, from, port, ctx.run); if (hold) await hold;
       if (--ctx.run.left < 0) { ctx.run.over = true; T?.oops(id, 'This went round and round without stopping. Add a Wait to it.', ctx.run); return console.warn('Webby logic: stopped a loop that never ends. Add a Wait to it.'); }
-      let way; try { way = await f(n, (k) => get(n, k, ctx), ctx); } catch (e) { T?.oops(id, e, ctx.run); throw e; }
+      let way; try { if (n.p.more && MORE[n.t] && !TABLES[n.t] && MORE[n.t] !== CHECK) for (const p of partsOf(n)) await f(p, reads(n, p, ctx), ctx); else way = await f(n, (k) => get(n, k, ctx), ctx); } catch (e) { T?.oops(id, e, ctx.run); throw e; }
       if (typeof way !== 'string') return follow(id, 'out', ctx);
       if (way !== 'stop') return follow(id, way, ctx);
     }
@@ -373,6 +388,7 @@
         if (n.p.key && /^(space|arrow)/i.test(name)) k.preventDefault();
         fire(n, { text: name }, { pressed: name });
       }, hear);
+      else if (n.t === 'away') document.addEventListener('visibilitychange', () => fire(n, {}, {}, document.hidden ? 'out' : 'back'), hear);
       else if (n.t === 'every') { let i = 0; const ctx = () => ({ out: {}, deep: 0, run: { left: LIMIT } }); const t = setInterval(() => { if ((!n.p.on && !feed.has(`${n.id}.on`)) || yes(get(n, 'on', ctx()))) fire(n, { count: ++i }, { timed: true }); }, Math.max(50, num(n.p.n || 1) * 1000)); stops.signal.addEventListener('abort', () => clearInterval(t)); }
     }
     all.filter((n) => n.t === 'load').forEach((n) => fire(n));

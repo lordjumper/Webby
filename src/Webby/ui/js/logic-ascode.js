@@ -20,5 +20,5 @@ const CODE = {
   go: (p) => (p.to === 'url' && (p.where || 'same') === 'same' ? one(fn('goTo', "address = ''", ["if (/^(https?:|mailto:|tel:|[^:]*$)/i.test(address)) location.href = address;"]), { url: 'address' }) : null),
   fetch: (p) => ((p.op || 'get') === 'get' && !String(p.path || '').trim() ? one(fn('async getFrom', "address = ''", ['try {', '  const answer = await fetch(address), text = await answer.text();', '  let data = text;', '  try { data = JSON.parse(text); } catch {}', "  return go(answer.ok ? 'Got it' : 'Failed', { data });".replace("go(answer.ok ? 'Got it' : 'Failed', { data })", "answer.ok ? go('Got it', { data }) : go('Failed', { data })"), "} catch {", "  return go('Failed');", '}']), { url: 'address' }, { out: 'data' }, { out: 'go_got_it', failed: 'go_failed' }) : null),
 };
-export const canCode = (n) => !!CODE[n.t]?.(n.p);
+export const canCode = (n) => !n.p.more && !!CODE[n.t]?.(n.p);
 export const asCode = (n) => CODE[n.t]?.(n.p) || null;

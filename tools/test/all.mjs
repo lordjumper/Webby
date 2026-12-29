@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = resolve(HERE, '../..'), OUT = join(tmpdir(), 'webby-all'), TIMES = join(OUT, 'times.json'), args = process.argv.slice(2);
 const n = args.indexOf('--at-once'), most = n < 0 ? Math.max(1, Math.min(5, Math.floor(cpus().length / 3))) : Math.max(1, +args.splice(n, 2)[1] || 1);
 const PARTS = { e2e: ['editing', 'pages', 'keys', 'motion', 'output'], features: ['site', 'online'], import: ['page', 'stage', 'swaps', 'safety'], plugins: ['make', 'bad'], share: ['updates', 'video', 'phone'] };
-const FILES = ['blog', 'change', 'data', 'does', 'e2e', 'easy', 'features', 'folders', 'import', 'kit', 'live', 'logic', 'look', 'own', 'packs', 'place', 'plugins', 'run', 'screens', 'security', 'share', 'shortcuts', 'studio', 'tabs', 'tidy'];
+const FILES = ['blog', 'change', 'data', 'does', 'e2e', 'easy', 'features', 'folders', 'import', 'kit', 'live', 'logic', 'look', 'many', 'own', 'packs', 'place', 'plugins', 'run', 'screens', 'security', 'share', 'shortcuts', 'studio', 'tabs', 'tidy'];
 const jobs = FILES.flatMap((f) => (PARTS[f] || ['']).map((part) => ({ f, part, name: part ? `${f} ${part}` : f }))).filter((j) => !args.length || args.includes(j.f) || args.includes(j.name));
 if (!jobs.length) { console.log(`Nothing called ${args.join(', ')}. There is ${FILES.join(', ')}.`); process.exit(1); }
 mkdirSync(OUT, { recursive: true });

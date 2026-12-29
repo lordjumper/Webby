@@ -18,11 +18,13 @@ export const iconNames = () => Object.keys(ICONS);
 // ours: a playhead with clips beside it
 const OWN = { 'webby-timeline': '<path d="M4 3h6v2.5l-3 3-3-3z" fill="currentColor"/><path d="M7 8v13"/><rect x="11" y="8" width="10" height="4.5" rx="1.2"/><rect x="11" y="16" width="6" height="4.5" rx="1.2"/>' };
 export const iconBody = (name) => OWN[name] || ICONS[name] || '';
+const made = new Map(); // drawn once each, then copied, which is much quicker than reading the shape again
 export function icon(name, size = 16) {
-  const s = document.createElement('span');
+  const key = `${name} ${size}`; let s = made.get(key); if (s) return s.cloneNode(true);
+  s = document.createElement('span');
   s.className = 'ico';
   s.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${iconBody(name) || ICONS.square || ''}</svg>`;
-  return s;
+  made.set(key, s); return s.cloneNode(true);
 }
 export const uid = () => Math.random().toString(36).slice(2, 9);
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));

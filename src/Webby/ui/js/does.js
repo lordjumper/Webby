@@ -2,7 +2,7 @@
 import { h, icon, uid } from './util.js';
 import * as M from './model.js';
 import * as st from './store.js';
-import { chain, defaults, shape, visible } from './logic-nodes.js';
+import { chain, defaults, parts, shape, visible } from './logic-nodes.js';
 import { editLogic, elementMenu, showNode } from './logic.js';
 import { select, text, color, iconBtn, menu } from './controls.js';
 import { pickAsset } from './left.js';
@@ -13,7 +13,7 @@ const field = (n) => n.type === 'input' || n.tag === 'form' || n.type === 'form'
   ['hover', 'hover', 'out', 'When the pointer goes on', (n) => n !== st.root()], ['leave', 'hover', 'leave', 'When the pointer goes off', (n) => n !== st.root()], ['seen', 'seen', 'out', 'When it scrolls into view', (n) => n !== st.root()]];
 // verb, what it says, its step, what it sets
 const DOES = [['show', 'Show', 'show', { op: 'show' }], ['hide', 'Hide', 'show', { op: 'hide' }], ['flip', 'Show or hide', 'show', { op: 'flip' }], ['text', 'Change the words of', 'text'], ['message', 'Show a message', 'message'], ['toscreen', 'Go to screen', 'toscreen'], ['go', 'Go to', 'go'], ['scroll', 'Scroll to', 'scroll'], ['move', 'Animate', 'move', { op: 'pop' }], ['colour', 'Change the colour of', 'colour'], ['active', 'Make active', 'class', { op: 'only', v: 'is-active' }], ['sound', 'Play a sound', 'sound'], ['wait', 'Wait', 'wait'], ['confetti', 'Throw confetti', 'confetti']];
-const verb = (s) => DOES.find(([k, , t, p]) => t === s.t && (t === 'show' ? p.op === s.p.op : t !== 'class' || (s.p.op === 'only' && s.p.v === 'is-active')));
+const verb = (s) => !s.p.more && DOES.find(([k, , t, p]) => t === s.t && (t === 'show' ? p.op === s.p.op : t !== 'class' || (s.p.op === 'only' && s.p.v === 'is-active')));
 const said = (e, n) => (typeof e[3] === 'function' ? e[3](n) : e[3]);
 const find = (l, id) => l.nodes.find((x) => x.id === id);
 
@@ -35,7 +35,7 @@ function addStep(l, ev, port) {
 function addEvent(n, [, t, port]) {
   editLogic((l) => { let e = l.nodes.find((x) => x.t === t && (t === 'load' || x.p.el === n.id) && !l.wires.some((w) => w.from === x.id && w.port === port)); if (!e) l.nodes.push(e = { id: uid(), t, ...free(l, below(l).x, below(l).y), p: { ...defaults(t), ...(t === 'load' ? {} : { el: n.id }) } }); addStep(l, e.id, port); });
 }
-const showsIt = (l, id) => l.nodes.some((n) => n.t === 'show' && n.p.op === 'hide' && n.p.el === id);
+const showsIt = (l, id) => l.nodes.some((n) => n.t === 'show' && parts(n).some((p) => p.op === 'hide' && p.el === id));
 
 export function doesTab(n, section, old) {
   const l = st.page().logic || { vars: [], nodes: [], wires: [] }, evs = EVENTS.filter((e) => e[4](n)), out = [], used = new Set();

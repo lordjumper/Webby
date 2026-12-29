@@ -1,11 +1,11 @@
 // Steps people make out of other steps. One is kept in project.steps as { id, name, nodes, wires, vars, start, ins, outs, gives },
 // and a page holds { t: 'own', p: { step, shape, ...what was filled in } }. For the site it's swapped for the steps inside it.
-import { shape, visible, inOrder, syncColumns } from './logic-nodes.js';
+import { shape, visible, inOrder, syncColumns, PART } from './logic-nodes.js';
 const low = (s) => String(s ?? '').trim().toLowerCase(), copy = (x) => JSON.parse(JSON.stringify(x));
 const label = (f, p) => (f.k === 'v' && ['add', 'sub'].includes(p.op) && f.t === 'val' ? 'Amount' : String((typeof f.l === 'function' ? f.l(p) : f.l) || ''));
 // {score}, {item.title} and {price as money} all start with a name
 const NAME = /\{([^{}]+)\}/g, starts = (inside, name) => { const t = low(inside), n = low(name); return t === n || t.startsWith(`${n}.`) || t.startsWith(`${n} as `); };
-export const mentions = (n, v) => shape(n)?.f.some((f) => (f.t === 'var' ? n.p[f.k] === v.id : typeof n.p[f.k] === 'string' && [...n.p[f.k].matchAll(NAME)].some((m) => starts(m[1], v.name))));
+export const mentions = (n, v) => shape(n)?.f.some((f) => (f.t === 'var' ? n.p[f.k] === v.id : [n.p[f.k], n.p[f.k + PART]].some((x) => typeof x === 'string' && [...x.matchAll(NAME)].some((m) => starts(m[1], v.name)))));
 function rename(nodes, names) {
   if (names.size) for (const n of nodes) for (const [k, x] of Object.entries(n.p)) if (typeof x === 'string' && !['code', 'err'].includes(k)) n.p[k] = x.replace(NAME, (all, inside) => { for (const [from, to] of names) if (starts(inside, from)) return `{${to}${inside.trim().slice(from.length)}}`; return all; });
 }
@@ -18,7 +18,7 @@ function open(l, n, def, id, name) {
   for (const v of inner.vars) { const to = name(v.name); names.set(v.name, to); vars.set(v.id, id(v.id)); v.id = id(v.id); v.name = to; }
   for (const i of inner.ins) if (i.t === 'var') { const v = l.vars.find((x) => x.id === n.p[i.k]); if (v && i.name) names.set(i.name, v.name); }
   inner.nodes.forEach((x) => shape(x)?.f.forEach((f) => { if (f.t === 'var' && vars.has(x.p[f.k])) x.p[f.k] = vars.get(x.p[f.k]); })); rename(inner.nodes, names);
-  for (const i of inner.ins) for (const [to, k] of i.to) if (at.has(to)) at.get(to).p[k] = n.p[i.k] ?? i.d ?? '';
+  for (const i of inner.ins) for (const [to, k] of i.to) if (at.has(to)) { at.get(to).p[k] = n.p[i.k] ?? i.d ?? ''; if (n.p[i.k + PART]) at.get(to).p[k + PART] = n.p[i.k + PART]; }
   const key = (w) => `${w.from} ${w.port} ${w.to} ${w.into}`;
   const wires = l.wires.flatMap((w) => {
     let all = [w]; const was = w.was || key(w);

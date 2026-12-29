@@ -13,7 +13,14 @@ const TESTS = [['is', 'is'], ['not', 'is not'], ['more', 'is more than'], ['less
 const test = [val('a', 'This', '', { ph: 'Text, number or {value}', need: 'something to check' }), pick('op', '', TESTS), val('b', 'That', '', off('empty', 'full', 'yes', 'no', 'number', 'email'))];
 const NEXT = [['out', 'Next']], small = (p) => p.to !== 'again' && p.where === 'window';
 
-export const GROUPS = [['event', 'When'], ['flow', 'Decide'], ['action', 'Do'], ['value', 'Work out'], ['table', 'Tables'], ['game', 'Games'], ['own', 'Your own']];
+// steps that can do several of the same thing. Each extra one keeps its boxes under the same names with _2, _3 and so on
+const CHECK = ['a', 'op', 'b'];
+export const MORE = { set: ['var', 'op', 'n', 'v'], text: ['el', 'v'], show: ['el', 'op'], class: ['el', 'op', 'v'], able: ['el', 'op'], setrow: ['col', 'op', 'v'], if: CHECK, test: CHECK };
+const MORE_SAY = { set: 'Another value', setrow: 'Another column', if: 'Another check', test: 'Another check' };
+export const moreSay = (n) => MORE[n.t] && (MORE_SAY[n.t] || 'Another element');
+export const PART = '>as'; // a box fed by a line keeps the part of it to use, such as {this.name}, under its own name with this on the end
+
+export const GROUPS = [['event', 'When'], ['flow', 'Decide'], ['action', 'Do'], ['value', 'Work out'], ['table', 'Tables'], ['game', 'Games'], ['own', 'Your own'], ['note', 'Notes']];
 // f: settings, out: ways to go next, gives: values it hands on, say: what it does, in a sentence anyone can follow
 export const NODES = {
   load: { g: 'event', l: 'When the page opens', i: 'play', say: 'Runs once, as soon as someone opens the page.' },
@@ -27,6 +34,7 @@ export const NODES = {
   swipe: { g: 'event', l: 'When swiped', i: 'hand', f: [elem()], out: [['left', 'Left'], ['right', 'Right'], ['up', 'Up'], ['down', 'Down']], say: 'Runs when someone swipes across an element on a phone.' },
   sorted: { g: 'event', l: 'When dragged into place', i: 'grip-vertical', f: [elem('What moves'), elem('Handle', 'el2', { ph: 'All of it' })], gives: [['tag', 'Its tag'], ['before', 'Tag of the one after it'], ['place', 'Its new place']], say: 'Lets people drag things in a list into a new order. Runs when they let go. The arrow keys work on the handle too.' },
   every: { g: 'event', l: 'Every few seconds', i: 'timer', f: [line('n', 'Seconds', '1', '1'), val('on', 'Only while', '', { ph: 'Always' })], gives: [['count', 'Times so far']], say: 'Runs again and again on a timer.' },
+  away: { g: 'event', l: 'When they leave or come back', i: 'door-open', out: [['out', 'They leave'], ['back', 'They come back']], say: 'Runs when someone closes the page or goes to another tab, and when they come back. Good for pausing or saving. There’s no time to wait or ask anything as it closes.' },
   changed: { g: 'event', l: 'When a value changes', i: 'activity', f: [which()], gives: [['value', 'New value']], say: 'Runs whenever one of your values becomes something new.' },
   named: { g: 'event', l: 'When told to', i: 'megaphone', f: [line('name', 'Name', 'show question', '', { need: 'a name' })], say: 'Runs when a Tell step uses the same name. Good for steps you need in several places.' },
 
@@ -59,12 +67,13 @@ export const NODES = {
   class: { g: 'action', l: 'Change a class', i: 'tag', f: [elem(), pick('op', '', [['on', 'Add'], ['off', 'Remove'], ['flip', 'Switch'], ['only', 'Add, and take it off the others']]), val('v', 'Class', 'is-active', { need: 'a class' })], say: 'Turns a CSS style on or off. Good for an active tab or button.' },
   able: { g: 'action', l: 'Lock or unlock', i: 'lock', f: [elem('Button or field'), pick('op', '', [['off', 'Lock'], ['on', 'Unlock']])], say: 'Stops a button or field from being used, or lets it be used again. A group locks everything inside.' },
   focus: { g: 'action', l: 'Put the cursor in', i: 'text-cursor', f: [elem('Field'), pick('op', '', [['keep', 'Keep its text'], ['clear', 'Empty it first']]), val('at', 'After letter', '', { ph: 'The last one', ...on('keep') })], say: 'Puts the typing cursor in a field, so people can start typing.' },
+  openfile: { g: 'action', l: 'Open a file', i: 'folder-open', out: [['out', 'They chose one'], ['none', 'They didn’t']], gives: [['out', 'What’s in it'], ['name', 'File name']], say: 'Asks for a text file from the visitor’s device and reads it. It never leaves the page. Put it soon after a click, or the browser may block it.' },
   copytext: { g: 'action', l: 'Copy to the clipboard', i: 'clipboard-copy', f: [val('v', 'Text')], say: 'Copies some text, ready to paste somewhere else.' },
   savefile: { g: 'action', l: 'Save a file', i: 'file-down', f: [val('name', 'File name', 'notes.txt'), val('v', 'What’s in it')], say: 'Downloads some text as a file on the visitor’s device.' },
   scroll: { g: 'action', l: 'Scroll to', i: 'arrow-down', f: [elem()], say: 'Scrolls the page to an element.' },
   toscreen: { g: 'action', l: 'Go to screen', i: 'app-window', f: [{ k: 'to', l: 'Screen', t: 'screen', d: '' }], say: 'Shows everything on one of this page’s screens and hides what is only on the others. Things on no screen stay as they are.' },
   go: { g: 'action', l: 'Go to', i: 'external-link', f: [{ k: 'to', l: 'Page', t: 'page', d: 'again' }, val('url', 'Address', '', { ph: 'https://', need: 'an address', when: (p) => p.to === 'url' }), pick('where', 'Open in', [['same', 'This tab'], ['tab', 'A new tab'], ['window', 'A small window']], { when: (p) => p.to !== 'again' }), val('w', 'Width', '520', { when: small }), val('h', 'Height', '400', { when: small })], out: [], say: 'Opens another page or web address, or starts this page again. For a new tab or window, put it soon after a click, or the browser may block it.' },
-  fetch: { g: 'action', l: 'Use a web address', i: 'globe', f: [pick('op', '', [['get', 'Get from it'], ['send', 'Send to it']]), val('url', 'Address', '', { ph: 'https://', need: 'an address' }), val('v', 'What to send', '', on('send')), line('path', 'Keep only', 'items.name')], out: [['out', 'It worked'], ['failed', 'It didn’t']], gives: [['out', 'What came back']], say: 'Gets information from another website or service, or sends some to it.' },
+  fetch: { g: 'action', l: 'Use a web address', i: 'globe', f: [pick('op', '', [['get', 'Get from it'], ['send', 'Send to it'], ['put', 'Replace what’s there'], ['delete', 'Delete what’s there']]), val('url', 'Address', '', { ph: 'https://', need: 'an address' }), val('v', 'What to send', '', on('send', 'put')), line('path', 'Keep only', 'items.name')], out: [['out', 'It worked'], ['failed', 'It didn’t']], gives: [['out', 'What came back'], ['status', 'Status, such as 404']], say: 'Gets information from another website or service, or sends some to it.' },
   log: { g: 'action', l: 'Note to myself', i: 'terminal', f: [val('v', 'Say', '', { ph: 'score is {score}' })], say: 'Writes a line in the browser console (F12). Visitors don’t see it, so it’s handy for finding mistakes.' },
 
   value: { g: 'value', l: 'A value', i: 'variable', f: [which()], gives: [['out', 'Value']], say: 'Hands on one of your values.' },
@@ -85,10 +94,10 @@ export const NODES = {
   address: { g: 'value', l: 'From the address', i: 'link', f: [line('name', 'Name', 'name')], gives: [['out', 'Text']], say: 'Reads the end of the web address. With ?name=Sam, asking for name gives Sam.' },
 
   addrow: { g: 'table', l: 'Add a row', i: 'list-plus', takes: true, out: NEXT, f: [table(), pick('op', 'Where', [['end', 'At the end'], ['start', 'At the start'], ['after', 'After row'], ['before', 'Before row']])], gives: [['id', 'Its id']], say: 'Puts a new row in a table, such as a new note. It gets an id of its own, so you can find it again.' },
-  setrow: { g: 'table', l: 'Change a row', i: 'pencil-line', takes: true, out: NEXT, f: [table(), ...whichRow(), column(), pick('op', 'How', [['set', 'Set to'], ['add', 'Add number'], ['flip', 'Switch yes and no']]), val('v', 'This', '', off('flip'))], say: 'Changes one thing in one row, such as ticking off a to-do.' },
+  setrow: { g: 'table', l: 'Change a row', i: 'pencil-line', takes: true, out: NEXT, f: [table(), ...whichRow(), column(), pick('op', 'How', [['set', 'Set to'], ['add', 'Add number'], ['sub', 'Take away number'], ['append', 'Put on the end'], ['flip', 'Switch yes and no']]), val('v', 'This', '', off('flip'))], say: 'Changes one thing in one row, such as ticking off a to-do.' },
   moverow: { g: 'table', l: 'Move a row', i: 'arrow-up-down', takes: true, out: NEXT, f: [table(), val('id', 'Row id', '', { need: 'a row id' }), pick('op', 'To', [['before', 'Before row'], ['after', 'After row'], ['up', 'One up'], ['down', 'One down'], ['start', 'The start'], ['end', 'The end']]), val('to', 'Row id', '', on('before', 'after'))], say: 'Puts a row somewhere else in its table. Join it to “When dragged into place”.' },
   cutrow: { g: 'table', l: 'Remove rows', i: 'list-x', takes: true, out: NEXT, f: [table(), column('Where'), val('v', 'Is')], say: 'Takes out every row that matches, such as all the to-dos on one page.' },
-  rows: { g: 'table', l: 'Find rows', i: 'table-2', takes: false, out: [], f: [table(), column('Where', 'col', { any: 'Any column', none: 'All rows', d: '' }), pick('op', '', [['is', 'is'], ['not', 'is not'], ['has', 'contains'], ['yes', 'is yes'], ['no', 'is no'], ['more', 'is more than'], ['less', 'is less than']], { when: (p) => !!p.col }), val('v', 'This', '', { when: (p) => !!p.col && !['yes', 'no'].includes(p.op) }), column('In order of', 'by', { none: 'As they are', d: '' })], gives: [['out', 'Rows'], ['count', 'How many'], ['first', 'Id of the first']], say: 'Finds the rows that match, to show or count them. Join Rows to “For each in a list”.' },
+  rows: { g: 'table', l: 'Find rows', i: 'table-2', takes: false, out: [], f: [table(), column('Where', 'col', { any: 'Any column', none: 'All rows', d: '' }), pick('op', '', [['is', 'is'], ['not', 'is not'], ['has', 'contains'], ['yes', 'is yes'], ['no', 'is no'], ['more', 'is more than'], ['less', 'is less than'], ['least', 'is at least'], ['most', 'is at most'], ['starts', 'starts with'], ['oneof', 'is one of'], ['empty', 'is empty'], ['full', 'is not empty']], { when: (p) => !!p.col }), val('v', 'This', '', { when: (p) => !!p.col && !['yes', 'no', 'empty', 'full'].includes(p.op) }), column('In order of', 'by', { none: 'As they are', d: '' })], gives: [['out', 'Rows'], ['count', 'How many'], ['first', 'Id of the first']], say: 'Finds the rows that match, to show or count them. Join Rows to “For each in a list”.' },
   cell: { g: 'table', l: 'From a row', i: 'table-properties', takes: false, out: [], f: [table(), ...whichRow(), column(), val('among', 'Only among', '', { ph: 'Every row' })], gives: [['out', 'What’s there'], ['next', 'Id of the row after'], ['prev', 'Id of the row before'], ['place', 'Its place']], say: 'Reads one thing from one row, such as a note’s title.' },
 
   typing: { g: 'game', l: 'Type a guess', i: 'keyboard', f: [which('Keep it in'), val('n', 'Letters', '5'), val('key', 'Key', '', { ph: 'The one just pressed' })], out: [['typed', 'After each letter'], ['sent', 'Enter, all filled'], ['short', 'Enter, too short']], say: 'Collects letters as someone types, and handles Enter and Delete.' },
@@ -98,6 +107,7 @@ export const NODES = {
   touching: { g: 'game', l: 'Are they touching', i: 'square-stack', f: [elem('This'), elem('That', 'el2')], gives: [['out', 'Yes or no']], say: 'Answers yes when two elements overlap, like a player and a coin.' },
   confetti: { g: 'game', l: 'Confetti', i: 'party-popper', say: 'Throws confetti over the page.' },
 
+  note: { g: 'note', l: 'Comment', i: 'message-square', note: true, takes: false, out: [], say: 'A note to yourself, to leave beside your steps. It does nothing, and visitors never see it.' },
   code: { g: 'own', l: 'Custom code', i: 'braces', say: 'Write your own step in JavaScript. When you’re done it folds up, with a dot for each input and output in your code.' },
   own: { g: 'own', l: 'Your step', i: 'package', hide: true, say: 'A step you made out of other steps.' },
 };
@@ -111,8 +121,25 @@ export const defaults = (t) => Object.fromEntries(NODES[t].f.map((f) => [f.k, f.
 export const portKey = (kind, name) => `${kind}_${/[\p{L}\p{N}]/u.test(name) ? String(name).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_') : [...String(name)].map((c) => c.codePointAt(0)).join('_')}`;
 export const cases = (p) => [...new Map(String(p.cases ?? '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 20).map((x) => [portKey('is', x), x]))];
 // most steps always look the same, but some depend on what's in them
+export const extras = (n) => (MORE[n.t] ? Math.min(40, Math.max(0, Math.floor(Number(n.p.more)) || 0)) : 0);
+const keyAt = (k, i) => (i > 1 ? `${k}_${i}` : k);
+// one of the several things a step does, as if it were the only one
+const partAt = (n, i) => (i < 2 ? n.p : { ...n.p, ...Object.fromEntries(MORE[n.t].map((k) => [k, n.p[keyAt(k, i)] ?? NODES[n.t].f.find((f) => f.k === k)?.d])) });
+export const parts = (n) => Array.from({ length: extras(n) + 1 }, (_, i) => partAt(n, i + 1));
+export function addMore(n) { const i = extras(n) + 2, last = partAt(n, i - 1); for (const k of MORE[n.t]) n.p[keyAt(k, i)] = k === 'op' ? last.op : NODES[n.t].f.find((f) => f.k === k).d; n.p.more = i - 1; }
+export function dropMore(l, n, i) {
+  const end = extras(n) + 1; if (end < 2) return; const all = MORE[n.t].flatMap((k) => [k]), at = (k, j) => l.wires.filter((w) => w.to === n.id && w.into === keyAt(k, j));
+  for (const k of all) { const cut = new Set(at(k, i)); l.wires = l.wires.filter((w) => !cut.has(w)); }
+  for (let j = i; j <= end; j++) for (const k of all) for (const as of ['', PART]) { const to = keyAt(k, j) + as, from = keyAt(k, j + 1) + as; if (j < end && from in n.p) n.p[to] = n.p[from]; else delete n.p[to]; }
+  for (let j = i + 1; j <= end; j++) for (const k of all) at(k, j).forEach((w) => { w.into = keyAt(k, j - 1); });
+  if (end > 2) n.p.more = end - 2; else { delete n.p.more; delete n.p.all; }
+}
 export function shape(n) {
   const d = NODES[n.t]; if (!d) return d;
+  const k = extras(n); if (k) {
+    const mine = d.f.filter((f) => MORE[n.t].includes(f.k)), one = (i) => mine.map((f) => ({ ...f, k: keyAt(f.k, i), of: i, ...(typeof f.l === 'function' ? { l: () => f.l(partAt(n, i)) } : {}), ...(f.when ? { when: (p) => f.when(partAt({ t: n.t, p }, i)) } : {}) }));
+    return { ...d, f: [...(CHECK === MORE[n.t] ? [pick('all', 'Needs', [['all', 'All of these'], ['any', 'Any of these']])] : []), ...d.f.filter((f) => !mine.includes(f)), ...Array.from({ length: k + 1 }, (_, i) => one(i + 1)).flat()] };
+  }
   if (n.t === 'switch') return { ...d, out: [...cases(n.p), ['else', 'Anything else']] };
   // a new row has a box for each column of its table
   if (n.t === 'addrow') return { ...d, f: [d.f[0], ...(n.p.cols || []).map((c) => val(`c_${c}`, c)), d.f[1], val('at', 'Row id', '', on('after', 'before'))] };
@@ -134,7 +161,8 @@ export function inOrder(wires, logic) { if (logic.order) return wires; const at 
 // element ids become classes, pages become addresses, and unfinished parts are left out
 export function forSite(logic, env) {
   if (!logic?.nodes?.length) return null; logic = expand(logic, env.steps);
-  const nodes = logic.nodes.filter((n) => NODES[n.t] && !(n.t === 'code' && (!n.p.shape || n.p.err))), at = new Map(nodes.map((n) => [n.id, n]));
+  const plugged = new Set(logic.wires.filter((w) => w.into !== 'in').map((w) => `${w.to} ${w.into}`));
+  const nodes = logic.nodes.filter((n) => NODES[n.t] && !NODES[n.t].note && !(n.t === 'code' && (!n.p.shape || n.p.err))), at = new Map(nodes.map((n) => [n.id, n]));
   // files that are only named in here still need to go along
   const files = (v) => { if (Array.isArray(v)) return v.map(files); if (typeof v !== 'string' || !v.startsWith('assets/')) return v; env.assets?.add(v); return env.asset ? env.asset(v) : v; };
   const out = nodes.map((n) => ({ id: n.id, t: n.t, p: { ...Object.fromEntries(visible(n).map((f) => {
@@ -142,7 +170,7 @@ export function forSite(logic, env) {
     if (f.t === 'el') { const e = v && env.find(v); return [f.k, e ? `.${e.cls}` : '']; }
     if (f.t === 'screen') { const { show, hide } = screenParts(env.page, v), cls = (l) => l.map((e) => `.${e.cls}`); return [f.k, show.length + hide.length ? { show: cls(show), hide: cls(hide) } : '']; }
     return [f.k, f.t === 'page' && String(v).startsWith('page:') ? env.href(v) : files(v)];
-  }).filter(([, v]) => v !== '')), ...(n.t === 'switch' ? { cases: cases(n.p) } : {}), ...(n.t === 'addrow' ? { cols: n.p.cols || [] } : {}), ...(n.t === 'code' ? { ins: visible(n).map((f) => [f.k, f.t === 'el' ? 1 : 0]), gives: n.p.shape.gives.map((g) => g[0]) } : {}) } }));
+  }).filter(([, v]) => v !== '')), ...Object.fromEntries(visible(n).filter((f) => f.t === 'val' && n.p[f.k + PART] && plugged.has(`${n.id} ${f.k}`)).map((f) => [f.k + PART, n.p[f.k + PART]])), ...(extras(n) ? { more: extras(n) } : {}), ...(n.t === 'switch' ? { cases: cases(n.p) } : {}), ...(n.t === 'addrow' ? { cols: n.p.cols || [] } : {}), ...(n.t === 'code' ? { ins: visible(n).map((f) => [f.k, f.t === 'el' ? 1 : 0]), gives: n.p.shape.gives.map((g) => g[0]) } : {}) } }));
   const has = (n, list, k) => shape(n)[list].some((x) => x[0] === k);
   const wires = logic.wires.filter((w) => at.has(w.from) && at.has(w.to) && (has(at.get(w.from), w.into === 'in' ? 'out' : 'gives', w.port)) && (w.into === 'in' || visible(at.get(w.to)).some((f) => f.k === w.into)));
   inOrder(wires, logic);
@@ -175,7 +203,7 @@ export function logicProblems(page, find, pages) {
   for (const w of l.wires) { if (!at.has(w.from) || !at.has(w.to)) continue; if (w.into === 'in') { inn.add(w.to); gone.add(w.from); } else { used.add(w.from); fed.add(`${w.to} ${w.into}`); } }
   for (const n of l.nodes) { if (n.t === 'named') told.add(low(n.p.name)); if (n.t === 'call') tells.add(low(n.p.name)); }
   for (const n of l.nodes) {
-    const d = shape(n); if (!d) continue; const say = (text, k, x = {}) => out.push({ id: n.id, k, text: `“${d.l}” ${text}`, ...x });
+    const d = shape(n); if (!d || d.note) continue; const say = (text, k, x = {}) => out.push({ id: n.id, k, text: `“${d.l}” ${text}`, ...x });
     if (n.t === 'code' && n.p.err) { say(`has a mistake in its code. ${n.p.err}`); continue; }
     const loose = !inn.has(n.id) && !gone.has(n.id) && !used.has(n.id) && !l.wires.some((w) => w.to === n.id);
     if (d.event && !d.takes) { /* starts by itself */ } else if (loose && d.g !== 'event') { say('isn’t joined to anything, so it never runs', '', { soft: true }); continue; }
@@ -183,7 +211,8 @@ export function logicProblems(page, find, pages) {
     else if (d.takes && !inn.has(n.id) && !(n.t === 'code' && used.has(n.id))) say('has nothing leading to it, so it never runs', '', { soft: true });
     else if (!d.takes && !used.has(n.id)) say('works something out, but nothing uses it', '', { soft: true });
     for (const f of visible(n)) {
-      const v = n.p[f.k] ?? f.d, plugged = fed.has(`${n.id} ${f.k}`); if (plugged) continue;
+      const v = n.p[f.k] ?? f.d, plugged = fed.has(`${n.id} ${f.k}`);
+      if (plugged) { for (const [all, wrong, near] of unknown(n.p[f.k + PART], names, ['this'])) say(`uses ${all}, but there’s no value called “${wrong}”`, f.k, near ? { fix: near, put: n.p[f.k + PART].replace(all, () => all.replace(wrong, () => near)), in: f.k + PART } : {}); continue; }
       if (f.t === 'el') { if (v ? !find(v) : !f.ph) say(v ? 'points at an element that’s gone' : 'needs an element', f.k); }
       else if (f.t === 'var') { if (!l.vars.some((x) => x.id === v && (!f.kind || x.type === f.kind))) say(`needs ${f.kind ? 'a table' : 'a value'}`, f.k); }
       else if (f.t === 'told') { if (!low(v)) say('needs the name of a “When told to” step', f.k); else if (!told.has(low(v))) { const near = closest(v, l.nodes.filter((x) => x.t === 'named').map((x) => x.p.name).filter(Boolean)); say(`says “${v}”, but no “When told to” step has that name`, f.k, near ? { fix: near, put: near } : {}); } }
@@ -201,10 +230,12 @@ export function logicProblems(page, find, pages) {
 const lonely = (n) => { const d = shape(n); return d.out.length === 1 && d.out[0][0] === 'out'; }, WRITES = ['set', 'typing'], PLAIN = ['if', 'switch', 'ask', 'repeat', 'each', 'break', 'turns', 'once', 'wait', 'settle'];
 // gone says whether an element id has been deleted. Steps go when they point at one, or when nothing that's left leads to them or uses them
 export function leftovers(logic, gone) {
-  const dead = new Set(), vars = new Set(), nodes = (logic?.nodes || []).filter(shape), at = new Map(nodes.map((n) => [n.id, n])), wires = (logic?.wires || []).filter((w) => at.has(w.from) && at.has(w.to)), after = new Map(), uses = new Map();
+  const dead = new Set(), vars = new Set(), nodes = (logic?.nodes || []).filter((n) => shape(n) && !shape(n).note), at = new Map(nodes.map((n) => [n.id, n])), wires = (logic?.wires || []).filter((w) => at.has(w.from) && at.has(w.to)), after = new Map(), uses = new Map();
   for (const w of wires) { const m = w.into === 'in' ? after : uses; m.set(w.from, [...(m.get(w.from) || []), w.to]); }
-  for (const n of nodes) if (n.t !== 'code' && shape(n).f.some((f) => f.t === 'el' && n.p[f.k] && gone(n.p[f.k]) && (!f.ph || n.t === 'key'))) dead.add(n.id);
-  if (!dead.size) return { nodes: dead, vars };
+  // a step that does several things only loses the ones that are gone
+  const cut = [], lost = (p) => !!p.el && gone(p.el); for (const n of nodes) if (extras(n) && MORE[n.t].includes('el')) { const l = parts(n); if (l.every((p) => !p.el || lost(p)) && l.some(lost)) dead.add(n.id); else l.forEach((p, i) => { if (lost(p)) cut.unshift([n.id, i + 1]); }); }
+  for (const n of nodes) if (n.t !== 'code' && !(extras(n) && MORE[n.t].includes('el')) && shape(n).f.some((f) => f.t === 'el' && n.p[f.k] && gone(n.p[f.k]) && (!f.ph || n.t === 'key'))) dead.add(n.id);
+  if (!dead.size) return { nodes: dead, vars, cut };
   const event = (n) => shape(n).g === 'event', reach = (ok) => { const seen = new Set(), go = (id) => { if (seen.has(id)) return; seen.add(id); if (!ok || !dead.has(id) || lonely(at.get(id)) && !event(at.get(id))) (after.get(id) || []).forEach(go); }; nodes.filter((n) => event(n) && !(ok && dead.has(n.id))).forEach((n) => go(n.id)); return seen; };
   const first = reach(false), all = (l) => l && l.every((id) => dead.has(id)), named = (t, name) => nodes.filter((n) => n.t === t && low(n.p.name) === low(name));
   const some = (l) => l.length && l.every((x) => dead.has(x.id));
@@ -214,7 +245,7 @@ export function leftovers(logic, gone) {
   for (let size = 0; size !== dead.size;) {
     size = dead.size; const now = reach(true);
     for (const n of nodes) {
-      if (dead.has(n.id)) continue; const d = shape(n), next = after.has(n.id) && ahead(n.id), v = WRITES.includes(n.t) && logic.vars.find((x) => x.id === n.p.var);
+      if (dead.has(n.id)) continue; const d = shape(n), next = after.has(n.id) && ahead(n.id), v = WRITES.includes(n.t) && !extras(n) && logic.vars.find((x) => x.id === n.p.var);
       if ((d.takes && first.has(n.id) && !now.has(n.id)) || (event(n) && all(next)) || (PLAIN.includes(n.t) && all(next)) || (!d.takes && !event(n) && all(uses.get(n.id)))
         || (n.t === 'named' && some(named('call', n.p.name))) || (n.t === 'call' && some(named('named', n.p.name)))
         || (v && (n.t === 'set' || !next || all(next)) && nodes.some((x) => dead.has(x.id) && holds(x, v)) && !read(v))) dead.add(n.id);
@@ -226,9 +257,10 @@ export function leftovers(logic, gone) {
   const hit = new Set([...dead].map(top)), felt = (n) => (n.t === 'go' ? n.p.to !== 'again' : !event(n) && shape(n).takes && !PLAIN.includes(n.t) && !WRITES.includes(n.t) && n.t !== 'call') || shape(n).f.some((f) => f.t === 'el' && n.p[f.k]);
   for (const n of nodes) if (!dead.has(n.id) && felt(n)) hit.delete(top(n.id)); for (const n of nodes) if (hit.has(top(n.id))) dead.add(n.id);
   for (const v of logic.vars) if (nodes.some((n) => dead.has(n.id) && holds(n, v)) && !nodes.some((n) => !dead.has(n.id) && holds(n, v))) vars.add(v.id);
-  return { nodes: dead, vars };
+  return { nodes: dead, vars, cut };
 }
-export function dropLeftovers(logic, { nodes: dead, vars }) {
+export function dropLeftovers(logic, { nodes: dead, vars, cut = [] }) {
+  for (const [id, i] of cut) { const n = logic.nodes.find((x) => x.id === id); if (n && !dead.has(id)) dropMore(logic, n, i); }
   const at = new Map(logic.nodes.map((n) => [n.id, n])), old = logic.wires, out = [], had = new Set(), add = (w) => { const k = JSON.stringify([w.from, w.port, w.to, w.into]); if (!had.has(k)) { had.add(k); out.push(w); } };
   // a step taken out of the middle leaves the ones either side joined
   const past = (id, seen = new Set()) => { if (!dead.has(id)) return [id]; if (seen.has(id) || !at.has(id) || !lonely(at.get(id))) return []; seen.add(id); return old.filter((w) => w.from === id && w.into === 'in').flatMap((w) => past(w.to, seen)); };
