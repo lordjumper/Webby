@@ -57,7 +57,7 @@ export function initLeft(el, rail) {
   onLibrary(() => draw((k) => k === 'library')); loadLibrary();
   st.on('plugins', () => draw((k) => k === 'insert'));
   for (const k of ['library', 'data']) st.on(k, () => { if (dockedAt(k)) return draw((x) => x === k); tab = k; drawRail(); draw(); });
-  st.on('assets', () => draw((k) => k === 'assets')); st.on('page', () => draw());
+  st.on('assets', () => draw((k) => k === 'assets')); st.on('page', () => draw()); st.on('screen', () => draw((k) => k === 'layers'));
 }
 function draw(which) {
   if (!state.project) return;
@@ -93,10 +93,10 @@ function insert() {
 function layers() {
   const list = h('div', { class: 'scroll layers', role: 'tree' });
   let dragging = null;
-  const add = (n, depth) => {
+  const add = (n, depth, away) => {
     const kids = n.children?.length, closed = shut.has(n.id), on = state.sel.includes(n.id);
     const name = h('span', { class: 'nm' }, n.name);
-    const r = h('div', { class: `ly ${on ? 'on' : ''} ${n.hidden ? 'off' : ''} ${n.comp ? 'linked' : ''}`, role: 'treeitem', 'aria-selected': String(on), style: { paddingLeft: `${8 + depth * 14}px` },
+    const r = h('div', { class: `ly ${on ? 'on' : ''} ${n.hidden ? 'off' : ''} ${away || M.offScreen(st.page(), n, st.screen()) ? 'elsewhere' : ''} ${n.comp ? 'linked' : ''}`, role: 'treeitem', 'aria-selected': String(on), style: { paddingLeft: `${8 + depth * 14}px` },
       onpointerdown: (e) => {
         if (e.button !== 0 || e.target.closest('button, input')) return;
         const x0 = e.clientX, y0 = e.clientY;
@@ -112,7 +112,7 @@ function layers() {
     h('button', { class: `eye ${n.hidden ? 'stay' : ''}`, title: n.hidden ? 'Show (hidden layers are left out of the export)' : 'Hide and leave out of the export', 'aria-label': 'Hide', onclick: () => st.commit(() => { n.hidden = !n.hidden; }) }, icon(n.hidden ? 'eye-off' : 'eye', 13)));
     r.node = n;
     list.append(r);
-    if (kids && !closed) n.children.forEach((c) => add(c, depth + 1));
+    if (kids && !closed) n.children.forEach((c) => add(c, depth + 1, away || M.offScreen(st.page(), n, st.screen())));
   };
   root().children.forEach((c) => add(c, 0));
   if (!root().children.length) list.append(h('p', { class: 'hint pad' }, 'Everything you add to the page shows up here.'));

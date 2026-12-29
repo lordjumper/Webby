@@ -46,6 +46,14 @@ export function pathTo(root, id) {
   const go = (n) => { if (n.id === id) return [n]; for (const c of n.children || []) { const p = go(c); if (p) return [n, ...p]; } return null; };
   return go(root) || [];
 }
+// is this left out of the canvas while that screen is showing? Something on the screen brings the boxes around it along
+export function offScreen(page, node, screen) {
+  if (!screen || !node.screens?.length) return false;
+  const real = new Set((page.screens || []).map((s) => s.id)), mine = node.screens.filter((s) => real.has(s));
+  if (!mine.length || mine.includes(screen)) return false;
+  let inside = false; walk(node, (n) => { if (n.screens?.includes(screen)) inside = true; return !inside; });
+  return !inside;
+}
 export const contains = (node, id) => !!find(node, id);
 
 export function classNames(project) { const s = new Set(); project.pages.forEach((p) => walk(p.root, (n) => { s.add(n.cls); })); return s; }

@@ -1,0 +1,58 @@
+// node tools/test/screens.mjs [temp folder]   screens: showing one part of a page at a time while editing
+import { launch, clean, sleep } from './driver.mjs';
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+const T = resolve(process.argv[2] || join(tmpdir(), 'webby-screens')), J = JSON.stringify; clean(T); mkdirSync(T, { recursive: true }); process.env.WEBBY_PROJECTS_DIR = join(T, 'projects'); let good = 0, bad = 0;
+const ok = (name, cond, got) => { cond ? good++ : bad++; console.log(`${cond ? 'ok  ' : 'FAIL'} ${name}${cond || got === undefined ? '' : `  -> ${J(got)?.slice(0, 600)}`}`); };
+const a = await launch(T, { port: 9531 });
+const click = async (t, scope) => { let p; for (let i = 0; i < 25 && !p; i++) { p = await a.byText(t, scope); if (!p) await sleep(80); } if (!p) throw new Error(`No ${t}`); await a.click(...p); await sleep(120); };
+const titled = async (t) => { const p = await a.at(`[title^=${J(t)}]`); if (!p) throw new Error(`Nothing titled ${t}`); await a.click(...p); await sleep(120); };
+const pick = (...names) => a.ev(`const ids=[];M.walk(st.root(),n=>{if(${J(names)}.includes(n.name))ids.push(n.id)});st.select(ids);return ids.length`);
+const seen = () => a.ev(`const r=[];M.walk(st.root(),n=>{const e=cv.elOf(n.id);if(n!==st.root()&&e?.getClientRects().length)r.push(n.name)});return r.join()`);
+const tabs = () => a.ev(`[...document.querySelectorAll('#screens .scr-list button')].map(b=>(b.classList.contains('on')?'*':'')+b.textContent).join()`), on = (n) => a.ev(`let r;M.walk(st.root(),x=>{if(x.name===${J(n)})r=(x.screens||[]).map(i=>st.page().screens?.find(s=>s.id===i)?.name)});return r?.join()`);
+const name = async (v, yes) => { await a.ev(`const i=document.querySelector('.dialog .in');i.value=${J(v)};return 1`); await click(yes, '.dialog footer button'); };
+const site = () => a.ev(`const X=await import('./js/exporter.js');return JSON.stringify(X.buildSite().files.filter(f=>f.text).map(f=>[f.path,f.text]))`);
+try {
+  await a.ev(`const p=M.newProject('screens'),T=(n)=>M.N('text',n,'height:40px',{html:n}),B=(n,c)=>M.N('box',n,'padding:10px',{children:c});M.newPage(p,'Home',[M.N('section','Top','padding:10px',{children:[T('Logo')]}),B('Login',[T('Form'),B('Trouble',[T('Oops')])]),B('Game',[T('Score')])]);M.newPage(p,'Two',[B('Other',[T('Word')])]);
+    p.pages[0].root.children[1].children[1].away=true;const r=await host.call('project.create',{name:p.name,json:JSON.stringify(p)});document.querySelector('#start').hidden=true;document.querySelector('#app').classList.remove('away');st.load(r);cv.layout();return 1`); await sleep(400);
+  const before = await site();
+  ok('no bar until there are screens', await a.ev(`document.querySelector('#screens').offsetHeight`) === 0);
+
+  // making them
+  await pick('Login'); await titled('Screens:'); ok('it offers the name of what is selected', await a.ev(`document.querySelector('.dialog .in').value`) === 'Login'); await name('Sign in', 'Add screen');
+  ok('a new screen opens with it on', await tabs() === 'Everything,*Sign in' && await on('Login') === 'Sign in', [await tabs(), await on('Login')]);
+  await pick('Game'); await titled('Add a screen'); await name('Play', 'Add screen'); ok('only that screen shows, and what is on none', await seen() === 'Top,Logo,Game,Score', await seen());
+  await pick('Trouble'); ok('choosing something elsewhere goes there', await tabs() === 'Everything,*Sign in,Play', await tabs()); await titled('Add a screen'); await name('Problems', 'Add screen');
+  ok('a part of a screen can have its own', await seen() === 'Top,Logo,Login,Form,Trouble,Oops', await seen()); await click('Sign in', '#screens button'); ok('and is out of the way on the other', await seen() === 'Top,Logo,Login,Form', await seen()); await a.shot('screens.png');
+  await click('Everything', '#screens button'); ok('Everything shows it all', await seen() === 'Top,Logo,Login,Form,Trouble,Oops,Game,Score', await seen());
+
+  // the finished site
+  ok('the finished site is exactly the same', await site() === before);
+
+  // Layers and selecting
+  await click('Play', '#screens button'); await a.ev(`st.select([]);return 1`); await titled('Layers').catch(() => click('Layers', '#rail button')); await sleep(150);
+  ok('Layers fades the rest', await a.ev(`[...document.querySelectorAll('.ly.elsewhere .nm')].map(e=>e.textContent).join()`) === 'Login,Form,Trouble,Oops' || await a.ev(`[...document.querySelectorAll('.ly.elsewhere .nm')].map(e=>e.textContent).join()`) === 'Login', await a.ev(`[...document.querySelectorAll('.ly.elsewhere .nm')].map(e=>e.textContent).join()`));
+  await a.ev(`st.selectAll();return 1`); ok('Select all keeps to the screen', await a.ev(`state.sel.map(i=>st.byId(i).name).join()`) === 'Top,Game', await a.ev(`state.sel.map(i=>st.byId(i).name).join()`)); ok('and stays on it', /\*Play/.test(await tabs()));
+
+  // adding
+  await a.ev(`st.select([]);st.insert(M.N('box','Fresh','height:20px',{}),st.root());return 1`); await sleep(80); ok('something new belongs to the screen it is added on', await on('Fresh') === 'Play', await on('Fresh'));
+  await a.ev(`let g;M.walk(st.root(),n=>{if(n.name==='Game')g=n});st.insert(M.N('text','Lives','height:20px',{html:'3'}),g);return 1`); await sleep(80); ok('inside a box that has one, it goes by the box', await on('Lives') === '', await on('Lives'));
+  await pick('Login'); await a.ev(`st.copy();st.select([]);return 1`); await click('Play', '#screens button'); await a.ev(`st.paste();return 1`); await sleep(100); ok('pasting stays on this screen', /\*Play/.test(await tabs()) && await a.ev(`st.primary().screens.length`) === 1 && await a.ev(`cv.elOf(st.primary().id).getClientRects().length`) === 1, await tabs()); await a.ev(`st.doUndo();return 1`);
+  await pick('Fresh', 'Game'); await a.ev(`st.group();return 1`); await sleep(80); ok('a group takes over the screen', await on('Group') === 'Play' && await on('Game') === '', [await on('Group'), await on('Game')]); await a.ev(`st.ungroup();return 1`); await sleep(80); ok('and hands it back', await on('Game') === 'Play' && await on('Fresh') === 'Play');
+
+  // changing them
+  await pick('Top'); await a.ev(`const P=await import('./js/page-screens.js');P.screenMenu(document.querySelector('#screens'));return 1`); await click('Sign in', '.pop button'); ok('moving something away goes with it', /\*Sign in/.test(await tabs()) && await on('Top') === 'Sign in', await tabs());
+  await a.ev(`const P=await import('./js/page-screens.js');P.screenMenu(document.querySelector('#screens'));return 1`); await click('Every screen', '.pop button'); ok('it can go back on every screen', await on('Top') === '', await on('Top'));
+  await titled('Options for Sign in'); await click('Rename', '.pop button'); await name('Log in', 'Rename'); ok('renaming', /\*Log in/.test(await tabs()), await tabs()); await titled('Options for Log in'); await click('Move right', '.pop button'); ok('reordering', await tabs() === 'Everything,Play,*Log in,Problems', await tabs());
+  await titled('Options for Log in'); await click('Delete', '.pop button'); await click('Delete screen', '.dialog footer button'); await sleep(100); ok('deleting one keeps what was on it', await tabs() === '*Everything,Play,Problems' && await on('Login') === '' && /Login,Form/.test(await seen()), [await tabs(), await seen()]);
+  await a.ev(`st.doUndo();return 1`); await sleep(100); ok('undo brings it back', await tabs() === '*Everything,Play,Log in,Problems' && await on('Login') === 'Log in', await tabs());
+
+  // pages and saving
+  await click('Play', '#screens button'); await a.ev(`st.goPage(state.project.pages[1].id);return 1`); await sleep(120); ok('each page has its own', await a.ev(`document.querySelector('#screens').offsetHeight`) === 0 && await seen() === 'Other,Word', await seen());
+  await a.ev(`await st.saveNow();const r=await host.call('project.open',{path:state.path});st.load(r);return 1`); await sleep(200); ok('they are saved with the project', await tabs() === '*Everything,Play,Log in,Problems', await tabs());
+  await a.ev(`st.emit('logic',true);return 1`); await sleep(200); ok('the bar leaves with the canvas', await a.ev(`document.querySelector('#screens').offsetHeight`) === 0); await a.ev(`st.emit('logic',false);return 1`);
+  await a.key('k', 'KeyK', 75, 2); await sleep(150); await a.type('show screen play'); await sleep(150); await a.key('Enter', 'Enter', 13); await sleep(150); ok('Ctrl K can go to one', /\*Play/.test(await tabs()), await tabs());
+  ok('nothing went wrong in the editor', !a.errors.length, a.errors);
+} catch (e) { bad++; console.log('FAIL', e.stack); await a.shot('stuck.png').catch(() => {}); }
+console.log(`${good} passed, ${bad} failed`); await a.close(); process.exit(bad ? 1 : 0);

@@ -1,12 +1,12 @@
 import { clone, debounce, uid, expand, fnGet, fnSet } from './util.js';
-import { find, parentOf, walk, adopt, copyNode, isContainer, isFree, contains, N } from './model.js';
+import { find, parentOf, walk, adopt, copyNode, isContainer, isFree, contains, offScreen, pathTo, N } from './model.js';
 import { call, useProject } from './host.js';
 import { sync } from './components.js';
 
 export const state = {
   project: null, path: '', assets: [], pageId: '', sel: [], bp: 'desktop', st: '',
   timeline: { open: false, animId: null, time: 0, playing: false, rec: false, keys: [], more: [], view: 'keys', prop: null, zoom: 1, from: 0 },
-  look: '', lang: '',
+  look: '', lang: '', screen: '',
   clipboard: null, keyClip: null, styleClip: null,
 };
 const subs = {};
@@ -15,6 +15,8 @@ export const emit = (ev, d) => (subs[ev] || []).forEach((f) => f(d));
 
 export const page = () => state.project.pages.find((p) => p.id === state.pageId) || state.project.pages[0];
 export const root = () => page().root;
+// the screen the canvas is showing, or '' for everything
+export const screen = () => (state.screen && page().screens?.some((s) => s.id === state.screen) ? state.screen : '');
 export const byId = (id) => find(root(), id);
 export const selected = () => { const l = state.sel.map(byId).filter(Boolean); return l.length ? l : [root()]; };
 export const primary = () => selected().at(-1);
@@ -73,14 +75,14 @@ const save = () => { setSave('dirty'); save_(); };
 
 const sorted = (o) => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
 // what a tab keeps while another project is showing
-export const stash = () => ({ json: sorted(state.project), undo, redo, pageId: state.pageId, sel: [...state.sel], bp: state.bp, look: state.look, lang: state.lang });
+export const stash = () => ({ json: sorted(state.project), undo, redo, pageId: state.pageId, sel: [...state.sel], bp: state.bp, look: state.look, lang: state.lang, screen: state.screen });
 export function load(res, was) {
   useProject(res.path);
   const back = was && was.json === sorted(res.project) ? was : null;
   undo = back?.undo || []; redo = back?.redo || []; lastKey = '';
-  Object.assign(state, { project: res.project, path: res.path, assets: res.assets, pageId: res.project.pages[0].id, sel: [], bp: 'desktop', st: '', look: '', lang: '' });
+  Object.assign(state, { project: res.project, path: res.path, assets: res.assets, pageId: res.project.pages[0].id, sel: [], bp: 'desktop', st: '', look: '', lang: '', screen: '' });
   Object.assign(state.timeline, { open: false, animId: null, time: 0, playing: false, rec: false, keys: [], more: [], prop: null, zoom: 1, from: 0 });
-  if (back) { state.pageId = back.pageId; Object.assign(state, { bp: back.bp, look: back.look, lang: back.lang }); state.sel = back.sel.filter((i) => byId(i)); }
+  if (back) { state.pageId = back.pageId; Object.assign(state, { bp: back.bp, look: back.look, lang: back.lang, screen: back.screen || '' }); state.sel = back.sel.filter((i) => byId(i)); }
   saveState = 'saved';
   emit('open'); emit('page'); emit('doc'); emit('sel'); emit('save');
 }
@@ -144,10 +146,15 @@ export function addAnim(preset = {}) {
   return a;
 }
 
+// something new belongs to the screen it was added on, unless the box it is in already does
+function land(node, parent) {
+  const now = screen(); if (!now) return;
+  if (pathTo(root(), parent.id).some((p) => p.screens?.length)) delete node.screens; else node.screens = [now];
+}
 export function insert(node, parent, index, { selectIt = true } = {}) {
   return commit(() => {
     adopt(state.project, node);
-    parent.children.splice(index ?? parent.children.length, 0, node);
+    parent.children.splice(index ?? parent.children.length, 0, node); land(node, parent);
     if (selectIt) { state.sel = [node.id]; state.st = ''; queueMicrotask(() => emit('sel')); }
     return node;
   });
@@ -209,7 +216,7 @@ export function remove(moving) {
 }
 export function selectAll() {
   const p = state.sel.length ? parentOf(root(), state.sel[0]) || root() : root();
-  state.sel = p.children.filter((c) => !c.hidden && !c.locked).map((c) => c.id); state.st = ''; emit('sel');
+  state.sel = p.children.filter((c) => !c.hidden && !c.locked && !offScreen(page(), c, screen())).map((c) => c.id); state.st = ''; emit('sel');
 }
 export function duplicate() {
   const picks = topPicks();
@@ -235,7 +242,7 @@ export function paste() {
     if (ref) { const p = parentOf(r, ref.id); if (p) { parent = p; index = p.children.indexOf(ref) + 1; } }
     if (ref && isContainer(ref) && !ref.children.length) { parent = ref; index = 0; }
     if (nodes[0].type === 'section') { while (parent !== r) { const p = parentOf(r, parent.id); index = p.children.indexOf(parent) + 1; parent = p; } }
-    nodes.forEach((n, i) => { adopt(state.project, n); parent.children.splice(index + i, 0, n); });
+    nodes.forEach((n, i) => { adopt(state.project, n); parent.children.splice(index + i, 0, n); land(n, parent); });
     state.sel = nodes.map((n) => n.id);
   });
   emit('sel');
@@ -249,6 +256,7 @@ export function group() {
     const p = parentOf(root(), picks[0].id), i = p.children.indexOf(picks[0]);
     const g = N('box', 'Group', isFree(p) ? 'position:absolute;inset:0' : 'display:flex;flex-direction:column;gap:16px');
     if (isFree(p)) g.free = true;
+    const on = picks[0].screens; if (on && picks.every((n) => String(n.screens) === String(on))) { g.screens = on; picks.forEach((n) => { delete n.screens; }); }
     adopt(state.project, g);
     picks.forEach((n) => { const q = parentOf(root(), n.id); q.children.splice(q.children.indexOf(n), 1); });
     g.children = picks; p.children.splice(Math.min(i, p.children.length), 0, g); state.sel = [g.id];
@@ -258,7 +266,7 @@ export function group() {
 export function ungroup() {
   const n = primary();
   if (n === root() || !n.children?.length) return;
-  commit(() => { const p = parentOf(root(), n.id); p.children.splice(p.children.indexOf(n), 1, ...n.children); state.sel = n.children.map((c) => c.id); });
+  commit(() => { const p = parentOf(root(), n.id); n.children.forEach((c) => { if (n.screens && !c.screens) c.screens = [...n.screens]; }); p.children.splice(p.children.indexOf(n), 1, ...n.children); state.sel = n.children.map((c) => c.id); });
   emit('sel');
 }
 export function arrange(where) {
@@ -269,7 +277,8 @@ export function arrange(where) {
     p.children.splice({ front: p.children.length, back: 0, up: Math.min(i + 1, p.children.length), down: Math.max(0, i - 1) }[where], 0, n);
   });
 }
-export function goPage(id) { state.pageId = id; state.sel = []; state.st = ''; Object.assign(state.timeline, { animId: null, time: 0, playing: false }); emit('page'); emit('doc'); emit('sel'); }
+export function setScreen(id) { if (state.screen === id) return; state.screen = id; emit('screen'); }
+export function goPage(id) { if (id !== state.pageId) state.screen = ''; state.pageId = id; state.sel = []; state.st = ''; Object.assign(state.timeline, { animId: null, time: 0, playing: false }); emit('page'); emit('doc'); emit('sel'); }
 export function setLook(look) { state.look = look; emit('doc'); }
 export function setLang(lang) { state.lang = lang; emit('doc'); emit('sel'); }
 export function replace(project) {

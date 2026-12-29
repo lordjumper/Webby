@@ -8,7 +8,7 @@ export async function launch(tmp, { port = 9333, open, exe, env } = {}) {
   mkdirSync(tmp, { recursive: true });
   const app = gently(spawn(resolve(exe || process.env.WEBBY_EXE || 'src/Webby/bin/Debug/net10.0-windows/win-x64/Webby.exe'), open ? [open] : [], { env: { ...process.env, WEBBY_DATA_DIR: join(tmp, 'data'), WEBBY_TEST: '1', ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=* --mute-audio --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` } }));
   let target;
-  for (let i = 0; i < 60 && !target; i++) { await sleep(250); try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.url.includes('app.webby.example/index.html')); } catch { } }
+  for (let i = 0; i < 450 && !target; i++) { await sleep(100); try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.url.includes('app.webby.example/index.html')); } catch { } }
   if (!target) { app.kill(); throw new Error('App did not start'); }
   const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r; });
   let id = 0; const wait = new Map(), errors = [];
@@ -40,7 +40,8 @@ export async function openBrowser(T, port, kill) {
   const J = JSON.stringify;
   const edge = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find(existsSync);
   const p = gently(spawn(edge, ['--headless=new', `--remote-debugging-port=${port}`, '--remote-allow-origins=*', `--user-data-dir=${join(T, `edge${port}`)}`, '--window-size=1280,900', '--no-first-run', '--disable-extensions', '--disable-component-extensions-with-background-pages', '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', 'about:blank'])); kill.push(p);
-  let t; for (let i = 0; i < 40 && !t; i++) { await sleep(250); try { t = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page'); } catch { } }
+  let t; for (let i = 0; i < 300 && !t; i++) { await sleep(150); try { t = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page'); } catch { } }
+  if (!t) throw new Error('The browser did not start');
   const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r; });
   let id = 0; const wait = new Map(), errors = [];
   ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) { wait.get(d.id)?.(d.result); wait.delete(d.id); } else if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') errors.push(`${d.params.entry.text} ${d.params.entry.url || ''}`); else if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description); };

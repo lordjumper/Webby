@@ -34,6 +34,7 @@ Every template is an ordinary project, so you can take it apart and change all o
 | 🎬 **Motion** | Keyframe timeline with curves, ready-made movements, paths to follow, scroll effects, custom cursors, frame-by-frame animation, live shaders |
 | 🧊 **3D** | Drop in FBX, OBJ, GLB, GLTF or STL files |
 | 🧠 **Logic** | Choose something and say what a click does, or join up steps to build more: a notes app, a to-do list, a shop cart, a quiz, a game. Start from small pieces such as a menu, a pop-up or tabs. Keep things in lists and tables, sort steps into named groups, and see what each step does by hovering. Run the page beside its steps to watch them light up, pause and go one at a time, and get mistakes pointed out. Turn several steps into one step of your own and use it again with different settings. No code needed, but you can turn a step into JavaScript, or write your own |
+| 🪟 **Screens** | Edit one part of a page at a time, such as a menu, a pop-up or a second step, without changing the finished site |
 | 🗂️ **Tabs** | Keep several projects open, and copy and paste between them |
 | 🧩 **Reuse** | Save anything to your library, sort it into folders and drag it into any project: components, your own Logic steps, or a whole project to start others from. Share a folder of them as one **pack** |
 | 📄 **Pages** | Linked headers and footers, several languages, custom 404 page, redirects, blog |
@@ -111,7 +112,7 @@ iscc installer/webby.iss
 
 - `src/Webby`: the Windows app
 - `src/Webby/ui`: the editor, and in `runtime`, the code exported sites use
-- `tools/test`: tests that drive the real app. Run `npm install` there first, then for example `node tools/test/e2e.mjs editing`
+- `tools/test`: tests that drive the real app. Run `npm install` there first, then `node tools/test/all.mjs` for all of them, several at a time, or name the ones you want: `node tools/test/all.mjs screens logic`
 - `tools/vendor`: rebuilds the bundled libraries
 
 </details>

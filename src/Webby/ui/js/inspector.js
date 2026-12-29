@@ -15,6 +15,7 @@ import { dataOf, allTables, signIns, SIGNINS, usesServer } from './integrations.
 import { fieldsFor, recordCard, authFields } from './elements.js';
 import { gallery } from './presets.js';
 import { doesTab } from './does.js';
+import { screenMenu, screensFor } from './page-screens.js';
 import { SHAPES, kindOf, setShape, shapeStyles } from './shapes.js';
 const { state, primary, root, setStyle, setStyles, cascaded, ownStyle } = st;
 
@@ -328,6 +329,7 @@ function general(n) {
       row('More classes', text({ value: (n.classes || []).join(' '), mono: true, set: (v) => st.edit((x) => { x.classes = v.split(/\s+/).filter(Boolean); }) })),
       A('ID', 'id', { mono: true }),
       row('Starts hidden', toggle({ value: !!n.away, label: 'Starts hidden, until an action shows it', set: (v) => st.edit((x) => { if (v) x.away = true; else delete x.away; }) })),
+      row('Screens', h('button', { class: 'in filebtn', title: 'Which screens of this page it is on, while you edit', onclick: (e) => screenMenu(e.currentTarget) }, h('span', { class: screensFor(n).length ? 'clip' : 'dimtext' }, screensFor(n).map((s) => s.name).join(', ') || 'Every screen'))),
       row('Lock', toggle({ value: n.locked, label: 'Lock', set: (v) => st.edit((x) => { x.locked = v; }) })),
     ]),
     section('s-attr', 'Attributes', [

@@ -41,7 +41,7 @@ export async function initCanvas(host) {
   doc.addEventListener('pointerdown', (e) => { if (editing && !editing.el.contains(e.target)) endEdit(); }, true);
   doc.addEventListener('keydown', (e) => { if (editing) { if (e.key === 'Escape') { e.preventDefault(); endEdit(); } e.stopPropagation(); } else st.emit('key', e); });
   doc.addEventListener('click', (e) => e.preventDefault(), true);
-  st.on('doc', render); st.on('sel', () => { showPath(); renderCss(); });
+  st.on('doc', render); st.on('screen', () => { if (state.project) { hoverId = null; render(); } }); st.on('sel', () => { showPath(); renderCss(); });
   st.on('page', () => { cache.forEach(free); cache.clear(); doc.body.replaceChildren(); win.scrollTo(0, 0); });
   st.on('view', () => { layout(); renderCss(); });
   st.on('timeline', syncAnims);
@@ -90,7 +90,7 @@ function build(node, parent, seen) {
   const shown = c.el.classList.contains('is-shown');
   syncAttrs(c.el, d.attrs, c.attrs); c.attrs = d.attrs;
   if (shown) c.el.classList.add('is-shown');
-  if (node.hidden) c.el.style.display = 'none'; else if (c.el.style.display === 'none') c.el.style.display = '';
+  if (node.hidden || M.offScreen(st.page(), node, st.screen())) c.el.style.display = 'none'; else if (c.el.style.display === 'none') c.el.style.display = '';
   if (d.html !== undefined) {
     if (c.html !== d.html && editing?.id !== node.id) { free(c); c.el.innerHTML = d.html; c.html = d.html; }
   } else if (!VOID.has(d.tag)) place(c.inner, d.children.map((k) => build(k, node, seen)));

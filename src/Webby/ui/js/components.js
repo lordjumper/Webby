@@ -4,7 +4,7 @@ import { uid, clone, slug } from './util.js';
 import { walk, classNames } from './model.js';
 
 const FLOAT = ['position', 'left', 'top', 'right', 'bottom'];
-const OWN = ['html', 'attrs', 'tr', 'hidden'];
+const OWN = ['html', 'attrs', 'tr', 'hidden', 'screens'];
 const floats = (n) => n.styles?.desktop?.position === 'absolute';
 export const defOf = (pr, id) => (pr.components || []).find((c) => c.id === id);
 
