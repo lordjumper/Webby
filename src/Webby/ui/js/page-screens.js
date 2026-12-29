@@ -5,7 +5,7 @@ import * as M from './model.js';
 import * as st from './store.js';
 import { menu, dialog, confirmBox, toast, iconBtn } from './controls.js';
 const { state } = st;
-let bar;
+let bar, shown;
 
 export const screensOf = () => st.page().screens || [];
 export const screensFor = (n) => screensOf().filter((s) => n.screens?.includes(s.id));
@@ -28,10 +28,11 @@ function draw() {
   const l = state.project ? screensOf() : [], now = l.length ? st.screen() : '';
   bar.hidden = !l.length; if (!l.length) return bar.replaceChildren();
   const had = bar.contains(document.activeElement) ? document.activeElement.dataset.screen : undefined, x = bar.querySelector('.scr-list')?.scrollLeft || 0;
-  const tab = (id, name) => h('button', { class: id === now ? 'on' : '', role: 'tab', 'aria-selected': String(id === now), 'data-screen': id, title: id ? `Show only ${name}` : 'Show every screen at once', onclick: () => st.setScreen(id), oncontextmenu: (e) => { e.preventDefault(); if (id) options({ x: e.clientX, y: e.clientY }, id); }, ondblclick: () => { if (id) rename(id); } }, name);
-  const list = h('div', { class: 'scr-list', role: 'tablist', 'aria-label': 'Screens on this page' }, tab('', 'Everything'), l.map((s) => tab(s.id, s.name)));
-  bar.replaceChildren(list, now ? iconBtn('ellipsis', `Options for ${nameIn(now)}`, (e) => options(e.currentTarget, now), { size: 15 }) : null, iconBtn('plus', 'Add a screen', () => addScreen(), { size: 15 }));
-  list.scrollLeft = x; if (had !== undefined) [...list.children].find((b) => b.dataset.screen === had)?.focus();
+  const tab = (id, name) => h('button', { class: id === now ? 'on' : '', role: 'tab', 'aria-selected': String(id === now), 'data-screen': id, title: id ? `Show only ${name}` : 'Show the whole page at once', onclick: () => st.setScreen(id), oncontextmenu: (e) => { e.preventDefault(); if (id) options({ x: e.clientX, y: e.clientY }, id); }, ondblclick: () => { if (id) rename(id); } }, name);
+  const list = h('div', { class: 'scr-list', role: 'tablist', 'aria-label': 'Screens on this page', onwheel: (e) => { if (!e.deltaX) list.scrollLeft += e.deltaY; } }, tab('', 'Everything'), l.map((s) => tab(s.id, s.name)));
+  const page = st.page(), first = page === state.project.pages[0];
+  bar.replaceChildren(h('span', { class: 'scr-page', title: `These are parts of the page ${page.name}` }, icon(first ? 'house' : 'file', 14), h('span', {}, page.name)), list, now ? iconBtn('ellipsis', `Options for ${nameIn(now)}`, (e) => options(e.currentTarget, now), { size: 15 }) : '', iconBtn('plus', 'Add a screen', () => addScreen(), { size: 15 }));
+  list.scrollLeft = x; if (now !== shown) { shown = now; list.querySelector('.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); } if (had !== undefined) [...list.children].find((b) => b.dataset.screen === had)?.focus();
 }
 
 function options(at, id) {
@@ -47,7 +48,7 @@ export function addScreen() {
   ask('Add a screen', name, 'Add screen', (v) => {
     const s = { id: uid(), name: v }; st.commit(() => { (st.page().screens ||= []).push(s); if (picked.length && tick.checked) picked.forEach((n) => on(n, s.id, true)); });
     st.setScreen(s.id); follow();
-  }, [picked.length ? h('label', { class: 'do-tick' }, tick, picked.length === 1 ? `Put ${picked[0].name} on it` : `Put the ${picked.length} selected elements on it`) : null, h('p', { class: 'hint' }, 'A screen shows one part of the page while you edit. Anything that isn’t on a screen is always there. Your finished site doesn’t change.')]);
+  }, [picked.length ? h('label', { class: 'do-tick' }, tick, picked.length === 1 ? `Put ${picked[0].name} on it` : `Put the ${picked.length} selected elements on it`) : null, h('p', { class: 'hint' }, `A screen is a part of ${st.page().name}, such as a menu, a pop-up or a second step, that you can edit on its own. It has no web address. If it needs one, add a page instead.`), h('p', { class: 'hint' }, 'Screens only change what you see here. To show and hide the part on your site, use Actions or Logic.')]);
 }
 async function remove(id) {
   if (!await confirmBox('Delete this screen?', `Everything on “${nameIn(id)}” stays on the page. Only the screen goes.`, 'Delete screen', true)) return;

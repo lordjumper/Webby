@@ -57,7 +57,7 @@ export function initLeft(el, rail) {
   onLibrary(() => draw((k) => k === 'library')); loadLibrary();
   st.on('plugins', () => draw((k) => k === 'insert'));
   for (const k of ['library', 'data']) st.on(k, () => { if (dockedAt(k)) return draw((x) => x === k); tab = k; drawRail(); draw(); });
-  st.on('assets', () => draw((k) => k === 'assets')); st.on('page', () => draw()); st.on('screen', () => draw((k) => k === 'layers'));
+  st.on('assets', () => draw((k) => k === 'assets')); st.on('page', () => draw()); st.on('screen', () => draw((k) => k === 'layers' || k === 'pages'));
 }
 function draw(which) {
   if (!state.project) return;
@@ -147,10 +147,12 @@ export function pageMenu(at, p, go) {
   ]);
 }
 function pages() {
-  const pr = state.project, go = (p) => st.goPage(p.id);
-  return [head('Pages', iconBtn('layout-dashboard', 'See all pages', () => st.emit('allpages')), iconBtn('plus', 'Add a page', () => addPage())), h('div', { class: 'scroll' }, pr.pages.map((p, k) => h('div', { class: `pg ${p === st.page() ? 'on' : ''}` },
-    h('button', { class: 'grow', onclick: () => go(p) }, icon(p.id === pr.notFound ? 'file-question-mark' : k ? 'file' : 'house', 15), h('span', {}, p.name), h('small', {}, fileName(pr, p))),
-    iconBtn('ellipsis', `Options for ${p.name}`, (e) => pageMenu(e.currentTarget, p, go), { size: 15 }))),
+  const pr = state.project, go = (p) => st.goPage(p.id), whole = (p) => { if (p !== st.page()) go(p); st.setScreen(''); };
+  // the screens of a page sit under it, as parts of it
+  const parts = (p) => (p.screens?.length ? h('div', { class: 'pg-parts', role: 'group', 'aria-label': `Screens on ${p.name}` }, p.screens.map((s) => { const on = p === st.page() && st.screen() === s.id; return h('button', { class: on ? 'on' : '', 'aria-current': String(on), title: `Show only this part of ${p.name}`, onclick: () => { if (p !== st.page()) go(p); st.setScreen(s.id); } }, icon('app-window', 13), h('span', {}, s.name)); })) : null);
+  return [head('Pages', iconBtn('layout-dashboard', 'See all pages', () => st.emit('allpages')), iconBtn('plus', 'Add a page', () => addPage())), h('div', { class: 'scroll' }, pr.pages.map((p, k) => [h('div', { class: `pg ${p === st.page() ? 'on' : ''}` },
+    h('button', { class: 'grow', onclick: () => whole(p) }, icon(p.id === pr.notFound ? 'file-question-mark' : k ? 'file' : 'house', 15), h('span', {}, p.name), h('small', {}, fileName(pr, p))),
+    iconBtn('ellipsis', `Options for ${p.name}`, (e) => pageMenu(e.currentTarget, p, go), { size: 15 })), parts(p)]),
     h('div', { class: 'pg-more' }, pr.pages.some((p) => p.id === pr.notFound) ? null : h('button', { class: 'btn small', onclick: addNotFound }, icon('file-question-mark', 14), 'Add a 404 page'), h('button', { class: 'btn small', onclick: () => st.emit('import') }, icon('import', 14), 'Bring in pages')))];
 }
 function addNotFound() {
