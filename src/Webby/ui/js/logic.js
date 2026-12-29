@@ -252,11 +252,11 @@ function lift(e, id) {
   if (e.button || e.target.closest('input,select,textarea,button,.lg-code')) return;
   if (e.shiftKey || e.ctrlKey) { const s = new Set(sel); s.has(id) ? s.delete(id) : s.add(id); choose(s); if (!s.has(id)) return; } else if (!sel.has(id)) choose([id]);
   document.activeElement?.blur?.(); area.focus?.();
-  carry(e, true);
+  carry(e, id);
 }
-function carry(e, joins) {
-  const from = [...sel].map((k) => [k, nodeAt(k).x, nodeAt(k).y]); let dx = 0, dy = 0;
-  drag(e, { cursor: 'grabbing', move: (x, y) => { dx = Math.round(x / view.z); dy = Math.round(y / view.z); from.forEach(([k, X, Y]) => { const c = cards.get(k); if (c) { c.x = X + dx; c.y = Y + dy; } }); homing = joins && (dx || dy) ? homes([...sel]) : null; pan(); from.forEach(([k]) => { const c = cards.get(k); if (c) seatCard(c); }); placeGroups(); moveWires(sel); }, up: () => { const to = homing; homing = null; if (dx || dy) edit((l) => from.forEach(([k, X, Y]) => { const n = l.nodes.find((q) => q.id === k); if (n) { n.x = X + dx; n.y = Y + dy; if (to?.has(k)) setGroup(n, to.get(k)); } })); else place(); } });
+function carry(e, held) {
+  const from = [...sel].map((k) => [k, nodeAt(k).x, nodeAt(k).y]), was = held && apart([...sel]); let dx = 0, dy = 0;
+  drag(e, { cursor: 'grabbing', move: (x, y) => { dx = Math.round(x / view.z); dy = Math.round(y / view.z); from.forEach(([k, X, Y]) => { const c = cards.get(k); if (c) { c.x = X + dx; c.y = Y + dy; } }); homing = held && (dx || dy) ? homes([...sel], held, was) : null; pan(); from.forEach(([k]) => { const c = cards.get(k); if (c) seatCard(c); }); placeGroups(); moveWires(sel); }, up: () => { const to = homing; homing = null; if (dx || dy) edit((l) => from.forEach(([k, X, Y]) => { const n = l.nodes.find((q) => q.id === k); if (n) { n.x = X + dx; n.y = Y + dy; if (to?.has(k)) setGroup(n, to.get(k)); } })); else place(); } });
 }
 function lasso(e) {
   const box = area.appendChild(h('div', { class: 'lg-lasso' })), r = area.getBoundingClientRect();
@@ -437,16 +437,19 @@ function placeGroups() {
     const b = around(all); f.box = { ...b, y: b.y - 34, h: b.h + 34 }; Object.assign(f.el.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
   }
 }
-// where moved steps end up: in the frame they're over, in their own while they're near it, or in none
-function homes(ids) {
-  const l = graph(), moving = new Set(ids), out = new Map(), rest = new Map();
-  for (const g of groups()) if (!g.shut) { const still = l.nodes.filter((n) => n.g === g.id && !moving.has(n.id)).map((n) => cards.get(n.id)).filter(Boolean); rest.set(g.id, still.length ? around(still) : null); }
-  const inBox = (b, x, y, m) => b && x > b.x - m && x < b.x + b.w + m && y > b.y - m && y < b.y + b.h + m;
-  for (const id of ids) {
-    const n = nodeAt(id), c = cards.get(id); if (!c || shutIn(n) || (n.g && !rest.get(n.g))) continue;
-    const x = c.x + c.el.offsetWidth / 2, y = c.y + c.el.offsetHeight / 2, over = [...rest].find(([, b]) => inBox(b, x, y, 0))?.[0], to = over || (n.g && inBox(rest.get(n.g), x, y, 220) ? n.g : '');
-    if (to !== (n.g || '')) out.set(id, to);
-  }
+// where moved steps end up. Ones from the same frame go together: into the frame they're over, out of their own once they're pulled well away, or nowhere new
+const bunches = (ids) => { const by = new Map(); for (const id of ids) { const n = nodeAt(id), c = cards.get(id); if (c && !shutIn(n)) by.set(n.g || '', [...(by.get(n.g || '') || []), c]); } return by; };
+const resting = (ids) => { const moving = new Set(ids), l = graph(); return new Map(groups().filter((g) => !g.shut).map((g) => { const still = l.nodes.filter((n) => n.g === g.id && !moving.has(n.id)).map((n) => cards.get(n.id)).filter(Boolean); return [g.id, still.length ? around(still) : null]; })); };
+const gap = (a, b) => Math.hypot(Math.max(0, a.x - b.x - b.w, b.x - a.x - a.w), Math.max(0, a.y - b.y - b.h, b.y - a.y - a.h));
+const apart = (ids) => { const rest = resting(ids), out = new Map(); bunches(ids).forEach((l, g) => { if (rest.get(g)) out.set(g, gap(around(l), rest.get(g))); }); return out; };
+function homes(ids, held, was) {
+  const out = new Map(), rest = resting(ids);
+  bunches(ids).forEach((l, g) => {
+    if (g && !rest.get(g)) return; // the whole frame is moving
+    const all = around(l), lead = l.includes(cards.get(held)) ? cards.get(held) : null, x = lead ? lead.x + sizeOf(lead).w / 2 : all.x + all.w / 2, y = lead ? lead.y + sizeOf(lead).tall / 2 : all.y + all.h / 2;
+    const over = [...rest].filter(([, b]) => b && x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h).map(([id]) => id), to = over.includes(g) ? g : over[0] || (g && gap(all, rest.get(g)) <= (was.get(g) || 0) + 180 ? g : '');
+    if (to !== g) l.forEach((c) => out.set(c.el.dataset.id, to));
+  });
   return out;
 }
 const groupUnder = (x, y) => groups().find((g) => { const b = !g.shut && frames.get(g.id)?.box; return b && x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h; })?.id;
