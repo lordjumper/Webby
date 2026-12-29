@@ -16,6 +16,7 @@ export const emit = (ev, d) => (subs[ev] || []).forEach((f) => f(d));
 export const page = () => state.project.pages.find((p) => p.id === state.pageId) || state.project.pages[0];
 export const root = () => page().root;
 // the screen the canvas is showing, or '' for everything
+const firstScreen = (p) => p?.screens?.[0]?.id || '';
 export const screen = () => (state.screen && page().screens?.some((s) => s.id === state.screen) ? state.screen : '');
 export const byId = (id) => find(root(), id);
 export const selected = () => { const l = state.sel.map(byId).filter(Boolean); return l.length ? l : [root()]; };
@@ -80,7 +81,7 @@ export function load(res, was) {
   useProject(res.path);
   const back = was && was.json === sorted(res.project) ? was : null;
   undo = back?.undo || []; redo = back?.redo || []; lastKey = '';
-  Object.assign(state, { project: res.project, path: res.path, assets: res.assets, pageId: res.project.pages[0].id, sel: [], bp: 'desktop', st: '', look: '', lang: '', screen: '' });
+  Object.assign(state, { project: res.project, path: res.path, assets: res.assets, pageId: res.project.pages[0].id, sel: [], bp: 'desktop', st: '', look: '', lang: '', screen: firstScreen(res.project.pages[0]) });
   Object.assign(state.timeline, { open: false, animId: null, time: 0, playing: false, rec: false, keys: [], more: [], prop: null, zoom: 1, from: 0 });
   if (back) { state.pageId = back.pageId; Object.assign(state, { bp: back.bp, look: back.look, lang: back.lang, screen: back.screen || '' }); state.sel = back.sel.filter((i) => byId(i)); }
   saveState = 'saved';
@@ -278,7 +279,7 @@ export function arrange(where) {
   });
 }
 export function setScreen(id) { if (state.screen === id) return; state.screen = id; emit('screen'); }
-export function goPage(id) { if (id !== state.pageId) state.screen = ''; state.pageId = id; state.sel = []; state.st = ''; Object.assign(state.timeline, { animId: null, time: 0, playing: false }); emit('page'); emit('doc'); emit('sel'); }
+export function goPage(id) { if (id !== state.pageId) state.screen = firstScreen(state.project.pages.find((p) => p.id === id)); state.pageId = id; state.sel = []; state.st = ''; Object.assign(state.timeline, { animId: null, time: 0, playing: false }); emit('page'); emit('doc'); emit('sel'); }
 export function setLook(look) { state.look = look; emit('doc'); }
 export function setLang(lang) { state.lang = lang; emit('doc'); emit('sel'); }
 export function replace(project) {

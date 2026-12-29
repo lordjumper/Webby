@@ -6,12 +6,13 @@ import { chain, defaults, shape, visible } from './logic-nodes.js';
 import { editLogic, elementMenu, showNode } from './logic.js';
 import { select, text, color, iconBtn, menu } from './controls.js';
 import { pickAsset } from './left.js';
+import { screenSelect } from './page-screens.js';
 const { state } = st;
 const field = (n) => n.type === 'input' || n.tag === 'form' || n.type === 'form', EVENTS = [
   ['load', 'load', 'out', 'When the page opens', (n) => n === st.root()], ['click', 'click', 'out', 'When clicked', (n) => n !== st.root()], ['enter', 'enter', 'out', (n) => (n.type === 'input' ? 'When Enter is pressed' : 'When the form is sent'), field], ['type', 'type', 'out', 'When someone types', field],
   ['hover', 'hover', 'out', 'When the pointer goes on', (n) => n !== st.root()], ['leave', 'hover', 'leave', 'When the pointer goes off', (n) => n !== st.root()], ['seen', 'seen', 'out', 'When it scrolls into view', (n) => n !== st.root()]];
 // verb, what it says, its step, what it sets
-const DOES = [['show', 'Show', 'show', { op: 'show' }], ['hide', 'Hide', 'show', { op: 'hide' }], ['flip', 'Show or hide', 'show', { op: 'flip' }], ['text', 'Change the words of', 'text'], ['message', 'Show a message', 'message'], ['go', 'Go to', 'go'], ['scroll', 'Scroll to', 'scroll'], ['move', 'Animate', 'move', { op: 'pop' }], ['colour', 'Change the colour of', 'colour'], ['active', 'Make active', 'class', { op: 'only', v: 'is-active' }], ['sound', 'Play a sound', 'sound'], ['wait', 'Wait', 'wait'], ['confetti', 'Throw confetti', 'confetti']];
+const DOES = [['show', 'Show', 'show', { op: 'show' }], ['hide', 'Hide', 'show', { op: 'hide' }], ['flip', 'Show or hide', 'show', { op: 'flip' }], ['text', 'Change the words of', 'text'], ['message', 'Show a message', 'message'], ['toscreen', 'Go to screen', 'toscreen'], ['go', 'Go to', 'go'], ['scroll', 'Scroll to', 'scroll'], ['move', 'Animate', 'move', { op: 'pop' }], ['colour', 'Change the colour of', 'colour'], ['active', 'Make active', 'class', { op: 'only', v: 'is-active' }], ['sound', 'Play a sound', 'sound'], ['wait', 'Wait', 'wait'], ['confetti', 'Throw confetti', 'confetti']];
 const verb = (s) => DOES.find(([k, , t, p]) => t === s.t && (t === 'show' ? p.op === s.p.op : t !== 'class' || (s.p.op === 'only' && s.p.v === 'is-active')));
 const said = (e, n) => (typeof e[3] === 'function' ? e[3](n) : e[3]);
 const find = (l, id) => l.nodes.find((x) => x.id === id);
@@ -62,11 +63,14 @@ function sentence(n, l, s, ev, port, steps, more) {
   const target = (f) => { const at = s.p[f.k] && M.find(st.root(), s.p[f.k]); return h('button', { class: `in lg-el ${at ? '' : 'dimtext wrong'}`, 'data-f': f.k, 'aria-label': f.l, onclick: (e) => elementMenu(e.currentTarget, (x) => editLogic((g) => { find(g, id).p[f.k] = x; if (v[0] === 'show') startHidden(g, x); }), false, n) }, h('span', { class: 'clip' }, at ? (at === n ? 'this' : at.name) : 'Choose what…'), icon('chevron-down', 13)); };
   const box = (f) => { const x = s.p[f.k] ?? f.d, l2 = typeof f.l === 'function' ? f.l(s.p) : f.l; if (fed(f.k)) return h('button', { class: 'in do-fed', title: 'Set by another step. See it in Logic', onclick: () => open(id) }, icon('link', 12), 'Worked out in Logic');
     if (f.t === 'el') return target(f); if (f.t === 'pick') return select({ value: x, options: f.o, set: (y) => put({ [f.k]: y }) }); if (f.t === 'color') return color({ value: x, clear: false, set: (y) => put({ [f.k]: y }, f.k) });
+    if (f.t === 'screen') return screenSelect(x, (y) => editLogic((g) => { find(g, id).p[f.k] = y; startScreens(); }), () => st.emit('sel'));
     if (f.t === 'page') return select({ value: x, options: [...state.project.pages.map((p) => [`page:${p.id}`, p.name]), ['url', 'A web address'], ['again', 'This page, started again']], set: (y) => put({ [f.k]: y }) });
     const i = text({ value: x, ph: s.t === 'text' ? 'New words' : f.ph || l2, set: (y) => put({ [f.k]: y }) }); i.setAttribute('aria-label', l2 || 'Text'); return f.file ? h('div', { class: 'lg-file' }, i, iconBtn('folder-open', 'Choose a file', async () => { const a = await pickAsset(f.file); if (a) put({ [f.k]: a }); }, { size: 14 })) : i; };
   const show = visible(s).filter((f) => !(s.t === 'show' && f.k === 'op') && !(v[0] === 'active' && f.k !== 'el')), at = s.t === 'show' && s.p.op !== 'hide' && s.p.el && M.find(st.root(), s.p.el), css = at && Object.values(at.styles).some((x) => x.display === 'none');
   return h('div', { class: 'do' }, h('div', { class: 'do-top' }, select({ value: v[0], options: DOES.filter((x) => !more || x[0] !== 'go' || v[0] === 'go').map((x) => [x[0], x[1]]), set: swap }), drop), show.map((f) => h('div', { class: 'do-line' }, box(f), s.t === 'wait' ? h('small', {}, 'seconds') : null)),
     at && !css ? h('label', { class: 'do-tick' }, h('input', { type: 'checkbox', checked: !!at.away, onchange: (e) => { const on = e.target.checked; st.commit(() => { if (on) at.away = true; else delete at.away; }); } }), 'Hidden until then') : null);
 }
+// the same for screens: if none of them starts out of sight yet, the page opens on its first one
+function startScreens() { const p = st.page(), { show, hide } = M.screenParts(p, p.screens?.[0]?.id); if (![...show, ...hide].some((n) => n.away || Object.values(n.styles).some((x) => x.display === 'none'))) hide.forEach((n) => { n.away = true; }); }
 // showing something only makes sense if it starts out of sight, unless another step hides it
 function startHidden(l, id) { const e = M.find(st.root(), id); if (e && !showsIt(l, id) && !Object.values(e.styles).some((x) => x.display === 'none')) e.away = true; }

@@ -1,5 +1,6 @@
 // What each logic step looks like. runtime/webby-logic.js has what each one does.
 import { expand } from './logic-own.js';
+import { screenParts } from './model.js';
 const val = (k, l, d = '', x = {}) => ({ k, l, t: 'val', d, ...x });
 const line = (k, l, ph, d = '', x = {}) => ({ k, l, t: 'text', d, ph, ...x });
 const elem = (l = 'Element', k = 'el', x = {}) => ({ k, l, t: 'el', d: '', ...x });
@@ -61,6 +62,7 @@ export const NODES = {
   copytext: { g: 'action', l: 'Copy to the clipboard', i: 'clipboard-copy', f: [val('v', 'Text')], say: 'Copies some text, ready to paste somewhere else.' },
   savefile: { g: 'action', l: 'Save a file', i: 'file-down', f: [val('name', 'File name', 'notes.txt'), val('v', 'What’s in it')], say: 'Downloads some text as a file on the visitor’s device.' },
   scroll: { g: 'action', l: 'Scroll to', i: 'arrow-down', f: [elem()], say: 'Scrolls the page to an element.' },
+  toscreen: { g: 'action', l: 'Go to screen', i: 'app-window', f: [{ k: 'to', l: 'Screen', t: 'screen', d: '' }], say: 'Shows everything on one of this page’s screens and hides what is only on the others. Things on no screen stay as they are.' },
   go: { g: 'action', l: 'Go to', i: 'external-link', f: [{ k: 'to', l: 'Page', t: 'page', d: 'again' }, val('url', 'Address', '', { ph: 'https://', need: 'an address', when: (p) => p.to === 'url' }), pick('where', 'Open in', [['same', 'This tab'], ['tab', 'A new tab'], ['window', 'A small window']], { when: (p) => p.to !== 'again' }), val('w', 'Width', '520', { when: small }), val('h', 'Height', '400', { when: small })], out: [], say: 'Opens another page or web address, or starts this page again. For a new tab or window, put it soon after a click, or the browser may block it.' },
   fetch: { g: 'action', l: 'Use a web address', i: 'globe', f: [pick('op', '', [['get', 'Get from it'], ['send', 'Send to it']]), val('url', 'Address', '', { ph: 'https://', need: 'an address' }), val('v', 'What to send', '', on('send')), line('path', 'Keep only', 'items.name')], out: [['out', 'It worked'], ['failed', 'It didn’t']], gives: [['out', 'What came back']], say: 'Gets information from another website or service, or sends some to it.' },
   log: { g: 'action', l: 'Note to myself', i: 'terminal', f: [val('v', 'Say', '', { ph: 'score is {score}' })], say: 'Writes a line in the browser console (F12). Visitors don’t see it, so it’s handy for finding mistakes.' },
@@ -138,6 +140,7 @@ export function forSite(logic, env) {
   const out = nodes.map((n) => ({ id: n.id, t: n.t, p: { ...Object.fromEntries(visible(n).map((f) => {
     const v = n.p[f.k] ?? f.d;
     if (f.t === 'el') { const e = v && env.find(v); return [f.k, e ? `.${e.cls}` : '']; }
+    if (f.t === 'screen') { const { show, hide } = screenParts(env.page, v), cls = (l) => l.map((e) => `.${e.cls}`); return [f.k, show.length + hide.length ? { show: cls(show), hide: cls(hide) } : '']; }
     return [f.k, f.t === 'page' && String(v).startsWith('page:') ? env.href(v) : files(v)];
   }).filter(([, v]) => v !== '')), ...(n.t === 'switch' ? { cases: cases(n.p) } : {}), ...(n.t === 'addrow' ? { cols: n.p.cols || [] } : {}), ...(n.t === 'code' ? { ins: visible(n).map((f) => [f.k, f.t === 'el' ? 1 : 0]), gives: n.p.shape.gives.map((g) => g[0]) } : {}) } }));
   const has = (n, list, k) => shape(n)[list].some((x) => x[0] === k);
@@ -185,6 +188,7 @@ export function logicProblems(page, find, pages) {
       else if (f.t === 'var') { if (!l.vars.some((x) => x.id === v && (!f.kind || x.type === f.kind))) say(`needs ${f.kind ? 'a table' : 'a value'}`, f.k); }
       else if (f.t === 'told') { if (!low(v)) say('needs the name of a “When told to” step', f.k); else if (!told.has(low(v))) { const near = closest(v, l.nodes.filter((x) => x.t === 'named').map((x) => x.p.name).filter(Boolean)); say(`says “${v}”, but no “When told to” step has that name`, f.k, near ? { fix: near, put: near } : {}); } }
       else if (f.t === 'col') { const c = l.vars.find((x) => x.id === n.p.var)?.cols; if (c && v && v !== '*' && v !== 'id' && !c.includes(v)) say(`uses the column “${v}”, which is gone`, f.k); }
+      else if (f.t === 'screen') { if (!page.screens?.some((s) => s.id === v)) say(v ? 'goes to a screen that’s gone' : 'needs a screen', f.k); }
       else if (f.t === 'page') { if (pages && String(v).startsWith('page:') && !pages.some((p) => `page:${p.id}` === v)) say('goes to a page that’s gone', f.k); }
       else if (f.need && !String(v ?? '').trim()) say(`needs ${f.need}`, f.k);
       if (f.t === 'val') for (const [all, wrong, near, way] of unknown(v, names, n.t === 'words' && f.k === 'v' ? ['this'] : [])) say(way ? `says ${all}, but “${wrong}” isn’t a way to show a value` : `says ${all}, but there’s no value called “${wrong}”`, f.k, near ? { fix: near, put: v.replace(all, () => all.replace(new RegExp(`${wrong.replace(/[.*+?^$()|[\]\\]/g, '\\$&')}(?=[^{}]*\\}$)`), () => near)) } : {});

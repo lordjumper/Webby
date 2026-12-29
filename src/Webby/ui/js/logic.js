@@ -9,6 +9,7 @@ import { codeGuide } from './code-guide.js';
 import { asCode, canCode } from './logic-ascode.js';
 import { expand, unpack, draft, finish, collapse, refresh, shapeOf, usesOf, within } from './logic-own.js';
 import { pickAsset } from './left.js';
+import { screenSelect } from './page-screens.js';
 import { savedSteps, keepStep, bringStep, onLibrary } from './library.js';
 import { STARTERS, EVERYDAY } from './logic-starters.js';
 import { valueDialog as openValue } from './logic-values.js';
@@ -76,7 +77,7 @@ function drawSide() {
   list.scrollTop = top; if (typing) { const i = side.querySelector('.search'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
 }
 // the ones most pages need. The rest are a click or a search away
-const COMMON = ['load', 'click', 'enter', 'every', 'if', 'wait', 'set', 'text', 'show', 'message', 'go', 'move', 'sound', 'code'], every = () => !!(state.prefs?.allSteps ?? state.prefs?.allSettings);
+const COMMON = ['load', 'click', 'enter', 'every', 'if', 'wait', 'set', 'text', 'show', 'toscreen', 'message', 'go', 'move', 'sound', 'code'], every = () => !!(state.prefs?.allSteps ?? state.prefs?.allSettings);
 const short = (v) => { const s = Array.isArray(v) && typeof v[0] === 'object' ? `${v.length} row${v.length === 1 ? '' : 's'}` : Array.isArray(v) ? v.join(', ') : v === true ? 'yes' : v === false ? 'no' : String(v ?? ''); return s.length > 18 ? `${s.slice(0, 17)}…` : s; };
 // custom steps already written in this project, to use again
 const ownShape = (s) => ({ ...shape({ t: 'own', p: { shape: shapeOf(s) } }), say: `Your own step, made of ${s.nodes.length} step${s.nodes.length === 1 ? '' : 's'}. Right-click it here to rename or delete it.` });
@@ -136,6 +137,7 @@ function card(n, d, l, problems = [], names) {
     if (w) { const from = nodeAt(w.from); c = h('span', { class: 'lg-from clip' }, icon('link', 12), from ? shape(from).gives.find((g) => g[0] === w.port)?.[1] || shape(from).l : ''); } else if (f.t === 'val' || f.t === 'text') { c = text({ value: v, ph: f.ph || '', set: (x) => put(f.k, x) }); if (f.file) c = h('div', { class: 'lg-file' }, c, iconBtn('folder-open', 'Choose a file', async () => { const a = await pickAsset(f.file); if (a) put(f.k, a); }, { size: 14 })); }
     else if (f.t === 'pick') c = select({ value: v, options: f.o, set: (x) => put(f.k, x) });
     else if (f.t === 'color') c = color({ value: v, set: (x) => put(f.k, x, `${id}:${f.k}`), clear: false });
+    else if (f.t === 'screen') c = screenSelect(v, (x) => put(f.k, x), () => { cards.get(id).sig = ''; soon(); });
     else if (f.t === 'page') c = select({ value: v, options: [['again', 'Start this page again'], ...state.project.pages.map((p) => [`page:${p.id}`, p.name]), ['url', 'A web address']], set: (x) => put(f.k, x) });
     else if (f.t === 'var') c = select({ value: v && l.vars.some((x) => x.id === v) ? v : '', ph: 'Choose…', options: [...l.vars.filter((x) => !f.kind || x.type === f.kind).map((x) => [x.id, x.name]), ['+', f.kind ? 'New table…' : 'New value…']], set: (x) => { if (x !== '+') return put(f.k, x); cards.get(id).sig = ''; soon(); valueDialog(null, (made) => put(f.k, made.id), f.kind); } });
     else if (f.t === 'cases') c = chips(String(v ?? ''), (x) => put(f.k, x));

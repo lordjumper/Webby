@@ -3,13 +3,13 @@
 import { h, icon, uid } from './util.js';
 import * as M from './model.js';
 import * as st from './store.js';
-import { menu, dialog, confirmBox, toast, iconBtn } from './controls.js';
+import { menu, select, dialog, confirmBox, toast, iconBtn } from './controls.js';
 const { state } = st;
 let bar, shown;
 
 export const screensOf = () => st.page().screens || [];
 export const screensFor = (n) => screensOf().filter((s) => n.screens?.includes(s.id));
-const nameIn = (id) => screensOf().find((s) => s.id === id)?.name || 'Everything';
+const nameIn = (id) => screensOf().find((s) => s.id === id)?.name || `all of ${st.page().name}`;
 
 export function initScreens(host) {
   bar = host;
@@ -28,11 +28,11 @@ function draw() {
   const l = state.project ? screensOf() : [], now = l.length ? st.screen() : '';
   bar.hidden = !l.length; if (!l.length) return bar.replaceChildren();
   const had = bar.contains(document.activeElement) ? document.activeElement.dataset.screen : undefined, x = bar.querySelector('.scr-list')?.scrollLeft || 0;
-  const tab = (id, name) => h('button', { class: id === now ? 'on' : '', role: 'tab', 'aria-selected': String(id === now), 'data-screen': id, title: id ? `Show only ${name}` : 'Show the whole page at once', onclick: () => st.setScreen(id), oncontextmenu: (e) => { e.preventDefault(); if (id) options({ x: e.clientX, y: e.clientY }, id); }, ondblclick: () => { if (id) rename(id); } }, name);
-  const list = h('div', { class: 'scr-list', role: 'tablist', 'aria-label': 'Screens on this page', onwheel: (e) => { if (!e.deltaX) list.scrollLeft += e.deltaY; } }, tab('', 'Everything'), l.map((s) => tab(s.id, s.name)));
+  const tab = (id, name) => h('button', { class: id === now ? 'on' : '', role: 'tab', 'aria-selected': String(id === now), 'data-screen': id, title: `Show only ${name}`, onclick: () => st.setScreen(id), oncontextmenu: (e) => { e.preventDefault(); options({ x: e.clientX, y: e.clientY }, id); }, ondblclick: () => rename(id) }, name);
+  const list = h('div', { class: 'scr-list', role: 'tablist', 'aria-label': 'Screens on this page', onwheel: (e) => { if (!e.deltaX) list.scrollLeft += e.deltaY; } }, l.map((s) => tab(s.id, s.name)));
   const page = st.page(), first = page === state.project.pages[0];
-  bar.replaceChildren(h('span', { class: 'scr-page', title: `These are parts of the page ${page.name}` }, icon(first ? 'house' : 'file', 14), h('span', {}, page.name)), list, now ? iconBtn('ellipsis', `Options for ${nameIn(now)}`, (e) => options(e.currentTarget, now), { size: 15 }) : '', iconBtn('plus', 'Add a screen', () => addScreen(), { size: 15 }));
-  list.scrollLeft = x; if (now !== shown) { shown = now; list.querySelector('.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); } if (had !== undefined) [...list.children].find((b) => b.dataset.screen === had)?.focus();
+  bar.replaceChildren(h('button', { class: `scr-page ${now ? '' : 'on'}`, 'aria-pressed': String(!now), 'data-screen': '', title: `Show all of ${page.name} at once`, onclick: () => st.setScreen('') }, icon(first ? 'house' : 'file', 14), h('span', {}, page.name)), list, now ? iconBtn('ellipsis', `Options for ${nameIn(now)}`, (e) => options(e.currentTarget, now), { size: 15 }) : '', iconBtn('plus', 'Add a screen', () => addScreen(), { size: 15 }));
+  list.scrollLeft = x; if (now !== shown) { shown = now; list.querySelector('.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); } if (had !== undefined) [...bar.querySelectorAll('[data-screen]')].find((b) => b.dataset.screen === had)?.focus();
 }
 
 function options(at, id) {
@@ -43,13 +43,15 @@ function options(at, id) {
 const ask = (title, value, yes, done, more) => { const i = h('input', { class: 'in', value, maxLength: 60 }); dialog(title, [h('label', { class: 'field' }, 'Name', i), more], [['Cancel', () => {}], [yes, () => { if (!i.value.trim()) return false; done(i.value.trim()); }, 'primary']]); i.select(); i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); i.closest('.dialog').querySelector('.primary').click(); } }); };
 const rename = (id) => ask('Rename the screen', nameIn(id), 'Rename', (name) => st.commit(() => { screensOf().find((s) => s.id === id).name = name; }));
 
-export function addScreen() {
+export function addScreen(then) {
   const picked = st.topPicks(), tick = h('input', { type: 'checkbox', checked: true }), name = picked.length === 1 ? picked[0].name : `Screen ${screensOf().length + 1}`;
   ask('Add a screen', name, 'Add screen', (v) => {
     const s = { id: uid(), name: v }; st.commit(() => { (st.page().screens ||= []).push(s); if (picked.length && tick.checked) picked.forEach((n) => on(n, s.id, true)); });
-    st.setScreen(s.id); follow();
-  }, [picked.length ? h('label', { class: 'do-tick' }, tick, picked.length === 1 ? `Put ${picked[0].name} on it` : `Put the ${picked.length} selected elements on it`) : null, h('p', { class: 'hint' }, `A screen is a part of ${st.page().name}, such as a menu, a pop-up or a second step, that you can edit on its own. It has no web address. If it needs one, add a page instead.`), h('p', { class: 'hint' }, 'Screens only change what you see here. To show and hide the part on your site, use Actions or Logic.')]);
+    st.setScreen(s.id); follow(); then?.(s.id);
+  }, [picked.length ? h('label', { class: 'do-tick' }, tick, picked.length === 1 ? `Put ${picked[0].name} on it` : `Put the ${picked.length} selected elements on it`) : null, h('p', { class: 'hint' }, `A screen is a part of ${st.page().name}, such as a menu, a pop-up or a second step, that you can edit on its own. It has no web address. If it needs one, add a page instead.`), h('p', { class: 'hint' }, 'Screens only change what you see here. To switch between them on your site, use Go to screen in Actions or Logic.')]);
 }
+// the box in Logic and Actions that says which screen to go to. back puts the box right if no screen gets made
+export const screenSelect = (v, set, back) => select({ value: screensOf().some((s) => s.id === v) ? v : '', ph: 'Choose…', options: [...screensOf().map((s) => [s.id, s.name]), ['+', 'New screen…']], set: (x) => { if (x !== '+') return set(x); back(); addScreen(set); } });
 async function remove(id) {
   if (!await confirmBox('Delete this screen?', `Everything on “${nameIn(id)}” stays on the page. Only the screen goes.`, 'Delete screen', true)) return;
   st.commit(() => { const p = st.page(); p.screens = p.screens.filter((s) => s.id !== id); if (!p.screens.length) delete p.screens; M.walk(p.root, (n) => { on(n, id, false); }); });
@@ -68,4 +70,4 @@ export function screenMenu(at) {
   menu(at, [screensOf().length ? ['Every screen', () => { st.commit(() => l.forEach((n) => { delete n.screens; })); }, { on: none }] : null, ...screensOf().map((s) => [s.name, () => put(s.id, !all(s.id)), { on: all(s.id) }]), screensOf().length ? '-' : null, ['New screen…', () => addScreen(), { icon: 'plus' }]]);
 }
 // the button at the top: the first screen, or a way to jump between them
-export const topMenu = (at) => (screensOf().length ? menu(at, [['Everything', () => st.setScreen(''), { on: !st.screen() }], ...screensOf().map((s) => [s.name, () => st.setScreen(s.id), { on: st.screen() === s.id }]), '-', ['Add a screen…', () => addScreen(), { icon: 'plus' }]]) : addScreen());
+export const topMenu = (at) => (screensOf().length ? menu(at, [[`All of ${st.page().name}`, () => st.setScreen(''), { on: !st.screen() }], ...screensOf().map((s) => [s.name, () => st.setScreen(s.id), { on: st.screen() === s.id }]), '-', ['Add a screen…', () => addScreen(), { icon: 'plus' }]]) : addScreen());

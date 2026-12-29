@@ -169,6 +169,10 @@
       if (!originals.has(e)) { originals.set(e, e.cloneNode(true)); e.setAttribute('data-original', ''); e.setAttribute('aria-hidden', 'true'); e.inert = true; e.style.setProperty('display', 'none', 'important'); } return e;
     };
     const copiesOf = (o) => (o?.parentElement ? [...o.parentElement.children].filter((x) => x.hasAttribute('data-copy') && x.webbyOf === o) : []);
+    const sight = (e, on) => {
+      const hidden = getComputedStyle(e).display === 'none'; e.classList.toggle('is-hidden', !on); e.classList.toggle('is-shown', on);
+      if (on && hidden) e.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: CALM ? 0 : 200 });
+    };
     const isCopied = (e) => all.some((n) => n.t === 'make' && n.p.el && e.matches(n.p.el));
     const placeOf = (e, it) => { const c = it.closest('[data-copy]'); if (c && (e === c || !e.contains(c) || e.contains(c))) return copiesOf(c.webbyOf).indexOf(c) + 1; let k = it; while (k && k.parentElement !== e) { if (k === e) return [...(e.parentElement?.children || [])].indexOf(e) + 1; k = k.parentElement; } return k ? [...e.children].indexOf(k) + 1 : 0; };
     const seat = (it) => { const c = it.closest('[data-copy]'); return { tag: c ? c.webbyTag : '', copy: c }; };
@@ -259,10 +263,9 @@
       onecopy: (n, g, ctx) => { const e = el(n, null), o = e && isCopied(e) ? original(e) : null, c = o && copiesOf(o).find((x) => str(x.webbyTag) === str(g('tag'))); if (!c) return 'none'; ctx.copy = c; return 'out'; },
       savefile: (n, g) => { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([str(g('v'))], { type: 'text/plain;charset=utf-8' })); a.href = u; a.download = str(g('name')).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').trim().slice(0, 120) || 'file.txt'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); },
       set: (n, g, ctx) => { const v = vars.get(n.p.var); return v && put(v, CHANGE[n.p.op || 'set'](v, g('v'), g('n')), ctx).then(() => 'out'); },
-      show: (n, g, ctx) => {
-        const e = el(n, ctx); if (!e) return; const hidden = getComputedStyle(e).display === 'none', on = n.p.op === 'flip' ? hidden : n.p.op !== 'hide';
-        e.classList.toggle('is-hidden', !on); e.classList.toggle('is-shown', on); if (on && hidden) e.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: CALM ? 0 : 200 });
-      },
+      show: (n, g, ctx) => { const e = el(n, ctx); if (e) sight(e, n.p.op === 'flip' ? getComputedStyle(e).display === 'none' : n.p.op !== 'hide'); },
+      // things that get copied are left alone: the original stays hidden, and its copies go with the box they're in
+      toscreen: (n) => { const { show = [], hide = [] } = n.p.to || {}, all = (l, on) => l.forEach((q) => { const e = document.querySelector(q); if (e && !isCopied(e)) sight(e, on); }); all(hide, false); all(show, true); },
       text: (n, g, ctx) => { const e = el(n, ctx); if (e) write(e, g('v'), !ctx.timed); },
       class: (n, g, ctx) => { const c = str(g('v')).trim().replace(/^\./, ''), e = el(n, ctx); if (e && /^[\w-]+$/.test(c) && n.p.op === 'only') [...(e.parentElement?.children || [])].forEach((x) => { if (x !== e) x.classList.remove(c); }); if (e && /^[\w-]+$/.test(c)) e.classList[{ off: 'remove', flip: 'toggle' }[n.p.op] || 'add'](c); },
       colour: (n, g, ctx) => { el(n, ctx)?.style.setProperty({ text: 'color', edge: 'border-color' }[n.p.op] || 'background', n.p.v || ''); },

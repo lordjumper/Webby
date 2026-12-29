@@ -54,6 +54,12 @@ export function offScreen(page, node, screen) {
   let inside = false; walk(node, (n) => { if (n.screens?.includes(screen)) inside = true; return !inside; });
   return !inside;
 }
+// what shows and what hides when the site goes to a screen. Things on no screen are left as they are
+export function screenParts(page, screen) {
+  const real = new Set((page.screens || []).map((s) => s.id)), show = [], hide = [];
+  if (real.has(screen)) walk(page.root, (n) => { if (n !== page.root && !n.hidden && n.screens?.some((s) => real.has(s))) (offScreen(page, n, screen) ? hide : show).push(n); });
+  return { show, hide };
+}
 export const contains = (node, id) => !!find(node, id);
 
 export function classNames(project) { const s = new Set(); project.pages.forEach((p) => walk(p.root, (n) => { s.add(n.cls); })); return s; }

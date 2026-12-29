@@ -21,6 +21,7 @@ try {
     N('section','Rowed','display:flex;gap:20px;padding:40px 6vw;height:240px',{children:[B('One','width:120px;height:60px;background:#0a7'),B('Two','width:120px;height:60px;background:#07a')]}),
     N('section','Tall','min-height:72vh;background:#eee')]);
     const r=await host.call('project.create',{name:p.name,dir:${J(join(T, 'projects'))},json:JSON.stringify(p)});document.querySelector('#start').hidden=true;document.querySelector('#app').classList.remove('away');st.load(r);cv.layout();return 1`); await sleep(500);
+  await a.ev(`const d=cv.canvas.doc;await Promise.all([...d.fonts].map(f=>f.load().catch(()=>{})));await d.fonts.ready;return 1`); await sleep(200);
   ok('the canvas is as wide as the window', await a.ev('return cv.deskW()===Math.max(1024,innerWidth)&&cv.canvas.win.innerWidth===cv.deskW()'));
   await a.ev('cv.setZoom(1);return 1'); await sleep(150); const z1 = await at('Mid'); await a.ev('cv.setZoom(0);return 1'); await sleep(150); ok('zooming does not change the page', z1.W === (await at('Mid')).W, z1.W);
 
@@ -61,6 +62,14 @@ try {
   await wide(2560); await a.key('p', 'KeyP', 80, 2); await sleep(1500); const f = await a.ev(`const f=document.querySelector('#preview iframe'),r=f.getBoundingClientRect(),p=document.querySelector('#preview').getBoundingClientRect();return [f.offsetWidth,r.width,p.width,r.height,p.height,r.left]`); ok('the preview shows the same width, fitted to the window', f[0] === 2560 && near(f[1], f[2], 1) && near(f[3], f[4], 1) && near(f[5], 0, 1), f); await a.shot('preview.png');
   await click('2560'); await a.shot('widths.png'); await click('Laptop (1440)'); await sleep(200); ok('its width can be changed there', await a.ev(`return document.querySelector('#preview iframe').offsetWidth`) === 1440); await a.key('Escape', 'Escape', 27); ok('and is remembered', (await a.ev(`return (await host.call('app.info')).prefs.wide`)) === 1440);
   await a.ev(`st.setBp('mobile');return 1`); await sleep(200); await pick('Mid'); await alt('D'); q = await a.ev(`const n=st.primary(),r=cv.elOf(n.id).getBoundingClientRect();return [r.right,n.styles.mobile,n.styles.desktop.left]`); ok('phones can differ from desktop', near(q[0], 390, 1) && q[1].left === 'auto' && /50%/.test(q[2]), q);
+  // the canvas ends where the page does
+  await a.ev(`st.setBp('desktop');const p=M.newPage(state.project,'Short',[M.N('section','Only','height:200px;background:#eee')]);p.root.styles.desktop['min-height']='100vh';st.goPage(p.id);return 1`); await wide(2560);
+  const size = () => a.ev(`const f=cv.canvas.frame||document.querySelector('.frame'),r=f.getBoundingClientRect(),s=document.querySelector('#stage').getBoundingClientRect(),v=parseFloat(cv.canvas.doc.documentElement.style.getPropertyValue('--w-vh'))*100;return {h:f.offsetHeight,v,gap:s.bottom-r.bottom,top:r.top-s.top,body:cv.canvas.doc.body.offsetHeight,room:s.height/cv.canvas.zoom}`); let z2 = await size();
+  ok('a short page ends where its window does', near(z2.h, z2.v, 1) && near(z2.body, z2.h, 1) && z2.gap > 50 && z2.top <= 25, z2); await a.shot('short.png');
+  await a.ev(`const n=st.root().children[0];st.commit(()=>{n.styles.desktop.height=${Math.round(z2.v + 60)}+'px'});return 1`); await sleep(200); let z3 = await size(); ok('and grows with what is on it', near(z3.h, z2.v + 60, 2), z3);
+  await a.ev(`const n=st.root().children[0];st.commit(()=>{n.styles.desktop.height='6000px'});return 1`); await sleep(200); z3 = await size(); ok('a long page still fills the canvas and scrolls', z3.gap < 30 && await a.ev('return cv.canvas.doc.documentElement.scrollHeight') >= 6000, z3);
+  await a.ev(`st.doUndo();st.doUndo();return 1`); await sleep(250); ok('and it shrinks back', near((await size()).h, z2.v, 1), await size());
+  const low = await a.ev(`const s=document.querySelector('#stage').getBoundingClientRect();return [s.left+s.width/2,s.bottom-12]`); ok('dropping below a short page adds to its end', await a.ev(`const d=cv.dropPoint({clientX:${low[0]},clientY:${low[1]}});return !!d?.target`)); await a.ev(`st.select([st.root().children[0].id]);return 1`); await a.click(...low); await sleep(100); ok('clicking there chooses the page', await a.ev('return state.sel.length') === 0);
   ok('nothing went wrong in the editor', !a.errors.length && !b.errors.filter((x) => !/favicon/.test(x)).length, [a.errors, b.errors]);
 } catch (e) { bad++; console.log('FAIL', e.stack); await a.shot('error.png'); }
 async function click(text) { const p = await a.byText(text); if (!p) throw new Error(`No button ${text}`); await a.click(...p); await sleep(150); }

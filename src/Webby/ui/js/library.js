@@ -69,7 +69,7 @@ export async function keepStep(id) {
   if (!items) await loadLibrary();
   const pr = state.project, need = within(pr.steps || [], id), def = clone(pr.steps.find((s) => s.id === id)), more = clone(pr.steps.filter((s) => s.id !== id && need.has(s.id))), was = savedSteps().filter((x) => x.step.id === id), pages = new Set(pr.pages.map((p) => p.id));
   // another project has other pages
-  for (const s of [def, ...more]) for (const n of s.nodes) if (n.t === 'go' && pages.has(n.p.to)) n.p.to = 'again';
+  for (const s of [def, ...more]) for (const n of s.nodes) if (n.t === 'go' && pages.has(n.p.to)) n.p.to = 'again'; else if (n.t === 'toscreen') n.p.to = '';
   const i = h('input', { class: 'in', value: def.name, maxlength: 80 }), [folder, list] = folderField(was[0]?.group ?? lastFolder);
   dialog('Save to my library', [h('label', { class: 'field' }, 'Name', i, h('small', {}, was.length ? 'This takes the place of the one you saved before. Projects already using it stay as they are.' : 'Find it in Logic, under Your own, in every project.')), h('label', { class: 'field' }, 'Folder', folder), list], [['Cancel', () => {}], ['Save', async () => {
     const name = i.value.trim() || def.name; def.name = name.slice(0, 40); lastFolder = folder.value.trim();

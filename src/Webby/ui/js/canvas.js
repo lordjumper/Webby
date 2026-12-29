@@ -9,7 +9,7 @@ const { state, byId, root } = st;
 const said = (n, lang) => (lang && n.tr?.[lang]?.html) || n.html;
 
 const LIVE = ['shader', 'particles', 'w3d', 'lottie', 'scene', 'glass'];
-let stage, wrap, frame, overlay, doc, win, zoom = 1, userZoom = 0, frameW = 1440, viewH = 800, wide = 0, note = '';
+let stage, wrap, frame, overlay, doc, win, zoom = 1, userZoom = 0, frameW = 1440, frameH = 800, viewH = 800, wide = 0, note = '';
 // the desktop page is as wide as this window unless a size is chosen, so the canvas, the preview and full screen all match
 export const deskW = () => wide || Math.max(1024, innerWidth);
 export const chosenW = () => wide;
@@ -32,7 +32,8 @@ export async function initCanvas(host) {
   addEventListener('resize', () => layout());
   dropLine = h('div', { class: 'drop-line' }); guides = h('div', { class: 'guides' });
   overlay.append(dropLine, guides);
-  new ResizeObserver(layout).observe(stage);
+  new ResizeObserver(layout).observe(stage); new win.ResizeObserver(hug).observe(doc.body);
+  stage.addEventListener('pointerdown', (e) => { if (e.target === stage && !e.button) { if (editing) endEdit(); st.select([]); } });
   overlay.addEventListener('pointerdown', onDown);
   overlay.addEventListener('pointermove', onHover);
   overlay.addEventListener('pointerleave', () => { hoverId = null; });
@@ -61,7 +62,7 @@ export function render() {
   mountLive({ el: doc.body, live: (doc.body._live ||= new Map()) }, pd, root());
   cache.forEach((c, id) => { if (!seen.has(id)) { free(c); cache.delete(id); } });
   renderCss(); showPath(); syncAnims();
-  win.Webby.refresh();
+  win.Webby.refresh(); hug();
 }
 function syncAttrs(el, next, prev) {
   for (const k of Object.keys(prev)) if (!(k in next)) el.removeAttribute(k);
@@ -140,6 +141,15 @@ function showPath() {
 }
 
 export function setZoom(z) { userZoom = z; layout(); st.emit('zoom'); }
+let room;
+// zoomed out there's room for more than one window of page, so a short page ends where it would for a visitor instead of being stretched
+function hug() {
+  if (!room || !doc || !stage.clientWidth) return;
+  let { fh, pad } = room; const desk = state.bp === 'desktop';
+  if (desk && fh > viewH) { frame.style.height = `${viewH}px`; fh = Math.min(fh, Math.max(viewH, doc.documentElement.scrollHeight)); }
+  frame.style.height = `${fh}px`; frameH = fh;
+  Object.assign(wrap.style, { height: `${fh * zoom}px`, margin: `${desk ? pad : Math.max(pad, (stage.clientHeight - fh * zoom) / 2)}px auto` });
+}
 export function layout() {
   if (!doc || !stage.clientWidth) return;
   frameW = state.bp === 'desktop' ? deskW() : BREAKPOINTS[state.bp].width;
@@ -147,12 +157,14 @@ export function layout() {
   zoom = userZoom || Math.min(1, W / frameW);
   const fh = state.bp === 'mobile' ? Math.min(844, H / zoom) : H / zoom;
   viewH = state.bp === 'desktop' ? (innerHeight - (document.querySelector('#top')?.offsetHeight || 0)) / Math.min(1, innerWidth / frameW) : fh; doc.documentElement.style.setProperty('--w-vh', `${viewH / 100}px`);
-  Object.assign(frame.style, { width: `${frameW}px`, height: `${fh}px`, transform: `scale(${zoom})` });
-  Object.assign(wrap.style, { width: `${frameW * zoom}px`, height: `${fh * zoom}px`, margin: `${Math.max(pad, (stage.clientHeight - fh * zoom) / 2)}px auto` });
+  room = { fh, pad };
+  Object.assign(frame.style, { width: `${frameW}px`, transform: `scale(${zoom})` }); wrap.style.width = `${frameW * zoom}px`; hug();
   st.emit('zoom');
 }
 const toFrame = (e) => { const r = overlay.getBoundingClientRect(); return { x: (e.clientX - r.left) / zoom, y: (e.clientY - r.top) / zoom }; };
-const inFrame = (e) => { const r = overlay.getBoundingClientRect(), s = stage.getBoundingClientRect(); return e.clientX > Math.max(r.left, s.left) && e.clientX < Math.min(r.right, s.right) && e.clientY > Math.max(r.top, s.top) && e.clientY < Math.min(r.bottom, s.bottom); };
+const inFrame = (e) => { const r = overlay.getBoundingClientRect(), s = stage.getBoundingClientRect(); return e.clientX > Math.max(r.left, s.left) && e.clientX < Math.min(r.right, s.right) && e.clientY > Math.max(r.top, s.top) && e.clientY < (state.bp === 'desktop' ? s.bottom : Math.min(r.bottom, s.bottom)); };
+// below the end of a short page counts as its end
+const dropFrame = (e) => { const p = toFrame(e); return { x: p.x, y: Math.min(p.y, frameH - 1) }; };
 function nodeAt(x, y) {
   for (const e of doc.elementsFromPoint(x, y)) {
     const w = e.closest('[data-w]');
@@ -463,7 +475,7 @@ function flowDrag(picks) {
       Object.assign(ghost.style, { left: `${ev.clientX + 12}px`, top: `${ev.clientY + 12}px` });
       edgeScroll(ev);
       const at = toFrame(ev); grab ||= { x: at.x - dx, y: at.y - dy };
-      target = inFrame(ev) ? (({ x, y }) => dropAt(x, y, { section: picks.every(isSection), exclude: picks }))(at) : null;
+      target = inFrame(ev) ? (({ x, y }) => dropAt(x, y, { section: picks.every(isSection), exclude: picks }))(dropFrame(ev)) : null;
       drawGuides([]); side = sideways(dx, at.x); words.textContent = side ? `Line up ${side}` : name;
       showDrop(side ? null : target);
     },
@@ -485,7 +497,7 @@ export function insertDrag(e, label, iconName, make, ready) {
     move(dx, dy, ev) {
       if (!ghost) { if (Math.hypot(dx, dy) < 4) return; ghost = h('div', { class: 'ghost' }, icon(iconName, 14), label); document.body.append(ghost); ghost.node = make(); }
       Object.assign(ghost.style, { left: `${ev.clientX + 12}px`, top: `${ev.clientY + 12}px` });
-      if (inFrame(ev)) { edgeScroll(ev); const p = toFrame(ev); target = dropAt(p.x, p.y, { section: isSection(ghost.node) }); } else target = null;
+      if (inFrame(ev)) { edgeScroll(ev); const p = dropFrame(ev); target = dropAt(p.x, p.y, { section: isSection(ghost.node) }); } else target = null;
       showDrop(target);
     },
     async up() {
@@ -502,7 +514,7 @@ export function insertDrag(e, label, iconName, make, ready) {
     },
   });
 }
-export function dropPoint(ev) { if (!inFrame(ev)) return null; const p = toFrame(ev); const n = nodeAt(p.x, p.y); return { over: n, target: dropAt(p.x, p.y, {}) }; }
+export function dropPoint(ev) { if (!inFrame(ev)) return null; const p = dropFrame(ev); const n = nodeAt(p.x, p.y); return { over: n, target: dropAt(p.x, p.y, {}) }; }
 export { showDrop };
 
 export function editText(id) {

@@ -29,7 +29,7 @@ export function buildSite({ preview = false, show = null, watch = null } = {}) {
     // 404 can be served from any path, so use root-relative links
     const up = lang ? '../' : p.id === pr.notFound && !preview ? '/' : '', go = (t) => (lang && !onlyOnce(pr, t) ? fileOf(t) : up + fileOf(t));
     const env = {
-      lang, langHref: (code) => (up || '') + (onlyOnce(pr, p) ? at(pr.pages[0], code) : at(p, code)),
+      page: p, lang, langHref: (code) => (up || '') + (onlyOnce(pr, p) ? at(pr.pages[0], code) : at(p, code)),
       project: pr, linked, assets, lives, features: new Set(), libs: new Set(Object.keys(pr.libs).filter((k) => pr.libs[k])), asset: (a) => up + a, find: (id) => index.get(id)?.[0],
       href: (v) => { v = ownLink(pr, v); if (v.startsWith('page:')) { const t = pr.pages.find((x) => x.id === v.slice(5)); return t ? go(t) : '#'; } if (v.startsWith('el:')) { const t = index.get(v.slice(3)); return t ? `${t[1] === p ? '' : go(t[1])}#${t[0].attrs.id || t[0].cls}` : '#'; } return v; },
     };
