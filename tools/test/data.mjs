@@ -27,7 +27,7 @@ try {
   await a.ev(`const i=document.querySelector('.dialog input');i.value='Guest Book';i.dispatchEvent(new Event('input'));return 1`); await click('Save table');
   ok('table is saved with a safe name', await a.ev(`state.project.data.tables[0]?.name`) === 'guest_book');
   await click('Add service'); await a.shot('services.png'); await click('Stripe checkout'); await a.shot('service.png');
-  await a.ev(`const t=document.querySelectorAll('.dialog textarea')[0];document.querySelector('.dialog details').open=true;t.value='Authorization: Bearer sk_live_abcdefghijklmnop';t.dispatchEvent(new Event('change'));return 1`); await click('Save service');
+  await a.ev(`const t=document.querySelectorAll('.dialog textarea')[0];document.querySelector('.dialog details').open=true;t.value='Authorization: Bearer sk_${'live'}_abcdefghijklmnop';t.dispatchEvent(new Event('change'));return 1`); await click('Save service');
   ok('a typed-in key is refused', await a.ev(`state.project.data.apis.length===0&&/Stripe secret key/.test(document.querySelector('.toast')?.textContent)`));
   await a.ev(`const t=document.querySelectorAll('.dialog textarea')[0];t.value='Authorization: Bearer {{STRIPE_SECRET_KEY}}';t.dispatchEvent(new Event('change'));return 1`); await click('Save service');
   ok('with a key name it saves', await a.ev(`state.project.data.apis[0]?.name`) === 'checkout');
@@ -85,7 +85,7 @@ try {
   await b.ev(`(async()=>{const f=document.querySelector('[data-save]');f.elements.title.value='Hi';f.requestSubmit();await new Promise(r=>setTimeout(r,500))})()`); ok('form writes to Supabase', seen.some((x) => x.m === 'POST' && x.u.startsWith('/rest/v1/notes') && x.body === '{"title":"Hi","secret":null}'), seen);
   const no = await b.ev(`(async()=>{const f=document.querySelector('[data-auth-form]');f.elements.email.value='a@b.co';f.elements.password.value='wrong-password';f.requestSubmit();await new Promise(r=>setTimeout(r,600));return f.querySelector('.w-note')?.textContent})()`); ok('wrong password gives a clear message', /invalid/i.test(no), no); await b.shot('cloud.png');
   mock.close(); stat.close();
-  await a.ev(`st.commit(()=>{state.project.js='const k = "sb_secret_abcdefghijk";'});return 1`); const stop = await run('leak').then(() => 'exported', (e) => e.message); ok('export stops when a secret is in the code', /Export stopped/.test(stop) && !existsSync(join(T, 'leak')), stop);
+  await a.ev(`st.commit(()=>{state.project.js='const k = "sb_${'secret'}_abcdefghijk";'});return 1`); const stop = await run('leak').then(() => 'exported', (e) => e.message); ok('export stops when a secret is in the code', /Export stopped/.test(stop) && !existsSync(join(T, 'leak')), stop);
   ok('no errors in the app', !a.errors.filter((e) => !/net::|Failed to load/.test(e)).length, a.errors);
 } catch (e) { bad++; console.log('FAIL (stopped)', e.stack); await a.shot('stopped.png').catch(() => {}); }
 kill.forEach((p) => p.kill()); await a.close(); console.log(bad ? `${bad} failed` : 'all passed', '(data)'); process.exit(bad ? 1 : 0);
