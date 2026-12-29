@@ -1,6 +1,7 @@
 // What each logic step looks like. runtime/webby-logic.js has what each one does.
 import { expand } from './logic-own.js';
 import { screenParts } from './model.js';
+import { findSecret, likelyKeys } from './secrets.js';
 const val = (k, l, d = '', x = {}) => ({ k, l, t: 'val', d, ...x });
 const line = (k, l, ph, d = '', x = {}) => ({ k, l, t: 'text', d, ph, ...x });
 const elem = (l = 'Element', k = 'el', x = {}) => ({ k, l, t: 'el', d: '', ...x });
@@ -11,6 +12,14 @@ const whichRow = () => [pick('find', 'Find by', [['id', 'Row id'], ['n', 'Row nu
 const on = (...ops) => ({ when: (p) => ops.includes(p.op) }), off = (...ops) => ({ when: (p) => !ops.includes(p.op) });
 const TESTS = [['is', 'is'], ['not', 'is not'], ['more', 'is more than'], ['less', 'is less than'], ['least', 'is at least'], ['most', 'is at most'], ['has', 'contains'], ['starts', 'starts with'], ['ends', 'ends with'], ['oneof', 'is one of'], ['empty', 'is empty'], ['full', 'is not empty'], ['yes', 'is yes'], ['no', 'is no'], ['number', 'is a number'], ['email', 'is an email address']];
 const test = [val('a', 'This', '', { ph: 'Text, number or {value}', need: 'something to check' }), pick('op', '', TESTS), val('b', 'That', '', off('empty', 'full', 'yes', 'no', 'number', 'email'))];
+// what the site has under Data: its tables, and how people can sign in
+let SITE = () => ({ db: '', tables: [], auth: false, ways: [], check: false });
+export const knowSite = (f) => { SITE = f; };
+export const theSite = () => SITE();
+export const dbFields = (name) => fieldsOf(name);
+const dbTable = () => ({ k: 'table', l: 'Table', t: 'dbtable', d: '' }), dbCol = (l, k, none, x = {}) => ({ k, l, t: 'dbcol', d: '', none, ...x });
+const fieldsOf = (name) => (SITE().tables.find((t) => t.name === name)?.fields || []).filter((f) => !f.hidden && !f.locked);
+const TRIED = [['out', 'It worked'], ['failed', 'It didn’t']], WRONG = ['error', 'What went wrong'];
 const NEXT = [['out', 'Next']], small = (p) => p.to !== 'again' && p.where === 'window';
 
 // steps that can do several of the same thing. Each extra one keeps its boxes under the same names with _2, _3 and so on
@@ -20,7 +29,7 @@ const MORE_SAY = { set: 'Another value', setrow: 'Another column', if: 'Another 
 export const moreSay = (n) => MORE[n.t] && (MORE_SAY[n.t] || 'Another element');
 export const PART = '>as'; // a box fed by a line keeps the part of it to use, such as {this.name}, under its own name with this on the end
 
-export const GROUPS = [['event', 'When'], ['flow', 'Decide'], ['action', 'Do'], ['value', 'Work out'], ['table', 'Tables'], ['game', 'Games'], ['own', 'Your own'], ['note', 'Notes']];
+export const GROUPS = [['event', 'When'], ['flow', 'Decide'], ['action', 'Do'], ['value', 'Work out'], ['table', 'Tables'], ['data', 'Database and sign-in'], ['game', 'Games'], ['own', 'Your own'], ['note', 'Notes']];
 // f: settings, out: ways to go next, gives: values it hands on, say: what it does, in a sentence anyone can follow
 export const NODES = {
   load: { g: 'event', l: 'When the page opens', i: 'play', say: 'Runs once, as soon as someone opens the page.' },
@@ -36,6 +45,8 @@ export const NODES = {
   every: { g: 'event', l: 'Every few seconds', i: 'timer', f: [line('n', 'Seconds', '1', '1'), val('on', 'Only while', '', { ph: 'Always' })], gives: [['count', 'Times so far']], say: 'Runs again and again on a timer.' },
   away: { g: 'event', l: 'When they leave or come back', i: 'door-open', out: [['out', 'They leave'], ['back', 'They come back']], say: 'Runs when someone closes the page or goes to another tab, and when they come back. Good for pausing or saving. There’s no time to wait or ask anything as it closes.' },
   changed: { g: 'event', l: 'When a value changes', i: 'activity', f: [which()], gives: [['value', 'New value']], say: 'Runs whenever one of your values becomes something new.' },
+  hears: { g: 'event', l: 'When a message arrives', i: 'radio', f: [pick('op', 'From', [['live', 'A live address'], ['socket', 'A two-way connection'], ['page', 'My other open tabs'], ['room', 'Everyone on my site']]), val('url', 'Address', '', { ph: 'https://', need: 'an address', ...on('live', 'socket') }), val('name', 'Channel', 'main', { need: 'a channel name', ...on('page', 'room') }), line('path', 'Keep only', 'items.name', '', on('live', 'socket'))], out: [['out', 'It arrives'], ['open', 'Connected'], ['lost', 'Connection lost']], gives: [['out', 'The message']], say: 'Runs each time something is sent to the page, and joins again by itself if the connection drops. Everyone on my site needs Supabase, and any visitor can listen and send, so keep private things out of it.' },
+  signed: { g: 'event', l: 'When someone signs in', i: 'user-check', out: [['out', 'They’re signed in'], ['no', 'They aren’t']], gives: [['name', 'Their name'], ['email', 'Their email'], ['id', 'Their id']], say: 'Runs a moment after the page opens, and again when someone signs in or out while it’s open.' },
   named: { g: 'event', l: 'When told to', i: 'megaphone', f: [line('name', 'Name', 'show question', '', { need: 'a name' })], say: 'Runs when a Tell step uses the same name. Good for steps you need in several places.' },
 
   if: { g: 'flow', l: 'If', i: 'git-fork', f: test, out: [['yes', 'Yes'], ['no', 'No']], say: 'Asks a yes or no question, then goes one way or the other.' },
@@ -74,6 +85,7 @@ export const NODES = {
   toscreen: { g: 'action', l: 'Go to screen', i: 'app-window', f: [{ k: 'to', l: 'Screen', t: 'screen', d: '' }], say: 'Shows everything on one of this page’s screens and hides what is only on the others. Things on no screen stay as they are.' },
   go: { g: 'action', l: 'Go to', i: 'external-link', f: [{ k: 'to', l: 'Page', t: 'page', d: 'again' }, val('url', 'Address', '', { ph: 'https://', need: 'an address', when: (p) => p.to === 'url' }), pick('where', 'Open in', [['same', 'This tab'], ['tab', 'A new tab'], ['window', 'A small window']], { when: (p) => p.to !== 'again' }), val('w', 'Width', '520', { when: small }), val('h', 'Height', '400', { when: small })], out: [], say: 'Opens another page or web address, or starts this page again. For a new tab or window, put it soon after a click, or the browser may block it.' },
   fetch: { g: 'action', l: 'Use a web address', i: 'globe', f: [pick('op', '', [['get', 'Get from it'], ['send', 'Send to it'], ['put', 'Replace what’s there'], ['delete', 'Delete what’s there']]), val('url', 'Address', '', { ph: 'https://', need: 'an address' }), val('v', 'What to send', '', on('send', 'put')), line('path', 'Keep only', 'items.name')], out: [['out', 'It worked'], ['failed', 'It didn’t']], gives: [['out', 'What came back'], ['status', 'Status, such as 404']], say: 'Gets information from another website or service, or sends some to it.' },
+  tellout: { g: 'action', l: 'Send a message', i: 'send', f: [pick('op', 'To', [['socket', 'A two-way connection'], ['page', 'My other open tabs'], ['room', 'Everyone on my site']]), val('url', 'Address', '', { ph: 'wss://', need: 'an address', ...on('socket') }), val('name', 'Channel', 'main', { need: 'a channel name', ...off('socket') }), val('v', 'Message')], out: TRIED, say: 'Sends something to every “When a message arrives” step on the same address or channel, but not back to this page. For a live address, send with Use a web address.' },
   log: { g: 'action', l: 'Note to myself', i: 'terminal', f: [val('v', 'Say', '', { ph: 'score is {score}' })], say: 'Writes a line in the browser console (F12). Visitors don’t see it, so it’s handy for finding mistakes.' },
 
   value: { g: 'value', l: 'A value', i: 'variable', f: [which()], gives: [['out', 'Value']], say: 'Hands on one of your values.' },
@@ -107,6 +119,12 @@ export const NODES = {
   touching: { g: 'game', l: 'Are they touching', i: 'square-stack', f: [elem('This'), elem('That', 'el2')], gives: [['out', 'Yes or no']], say: 'Answers yes when two elements overlap, like a player and a coin.' },
   confetti: { g: 'game', l: 'Confetti', i: 'party-popper', say: 'Throws confetti over the page.' },
 
+  getrows: { g: 'data', l: 'Get rows from the database', i: 'database', takes: true, f: [dbTable(), dbCol('Where', 'col', 'Any row', { id: true }), val('v', 'is', '', { when: (p) => !!p.col }), pick('whose', 'Whose', [['all', 'Everyone’s'], ['mine', 'Only their own']], { when: () => SITE().auth }), dbCol('Sort by', 'sort', 'When it was added'), pick('order', '', [['down', 'Newest or highest first'], ['up', 'Oldest or lowest first']]), val('n', 'At most', '20')], out: TRIED, gives: [['out', 'The rows'], ['first', 'The first row'], ['count', 'How many'], WRONG], say: 'Reads rows from one of your database tables, up to 100 at a time. Put them in a table value to show them. Who may read them is set under Data.' },
+  saverow: { g: 'data', l: 'Save to the database', i: 'database-zap', takes: true, f: [dbTable(), pick('op', '', [['add', 'Add a new row'], ['change', 'Change a row']]), val('id', 'Row id', '', { need: 'to know which row', ...on('change') })], out: TRIED, gives: [['id', 'Its id'], WRONG], say: 'Adds a row to one of your database tables, or changes one. When changing, a box you leave empty stays as it was. Who may do it is set under Data.' },
+  deleterow: { g: 'data', l: 'Delete from the database', i: 'trash-2', takes: true, f: [dbTable(), val('id', 'Row id', '', { need: 'to know which row' })], out: TRIED, gives: [WRONG], say: 'Deletes one row for good. Who may do it is set under Data.' },
+  me: { g: 'data', l: 'Who’s signed in', i: 'circle-user', out: [], gives: [['in', 'Yes or no'], ['name', 'Their name'], ['email', 'Their email'], ['id', 'Their id']], say: 'The person using the page. It’s no until the page has checked, so use When someone signs in to start things. Hiding something with it doesn’t protect it: that’s what the rules under Data are for.' },
+  signin: { g: 'data', l: 'Sign in', i: 'log-in', takes: true, f: [pick('op', 'How', [['with', 'With a service'], ['password', 'With a password'], ['link', 'Email them a link'], ['up', 'Make an account']]), { k: 'who', l: 'Service', t: 'way', d: '', ...on('with') }, val('email', 'Email', '', { need: 'an email address', ...off('with') }), val('password', 'Password', '', { need: 'a password', ...on('password', 'up') })], out: [['out', 'They’re signed in'], ['mail', 'Check their email'], ['failed', 'It didn’t work']], gives: [WRONG], say: 'Signs someone in. A service such as Google takes them away and brings them back to this page, so When someone signs in runs next.' },
+  signout: { g: 'data', l: 'Sign out', i: 'log-out', takes: true, out: [], say: 'Signs them out and starts the page again.' },
   note: { g: 'note', l: 'Comment', i: 'message-square', note: true, takes: false, out: [], say: 'A note to yourself, to leave beside your steps. It does nothing, and visitors never see it.' },
   code: { g: 'own', l: 'Custom code', i: 'braces', say: 'Write your own step in JavaScript. When you’re done it folds up, with a dot for each input and output in your code.' },
   own: { g: 'own', l: 'Your step', i: 'package', hide: true, say: 'A step you made out of other steps.' },
@@ -142,6 +160,7 @@ export function shape(n) {
   }
   if (n.t === 'switch') return { ...d, out: [...cases(n.p), ['else', 'Anything else']] };
   // a new row has a box for each column of its table
+  if (n.t === 'saverow') return { ...d, f: [...d.f, ...fieldsOf(n.p.table).map((f) => val(`f_${f.name}`, f.name.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())))] };
   if (n.t === 'addrow') return { ...d, f: [d.f[0], ...(n.p.cols || []).map((c) => val(`c_${c}`, c)), d.f[1], val('at', 'Row id', '', on('after', 'before'))] };
   if (n.t === 'go' && n.p.to !== 'again' && ['tab', 'window'].includes(n.p.where)) return { ...d, out: NEXT }; // this page stays open, so more can follow
   if (n.t === 'turns') return { ...d, out: ['First', 'Second', 'Third', 'Fourth'].slice(0, Number(n.p.n) || 2).map((l, i) => [`t${i}`, l]) };
@@ -158,6 +177,19 @@ export function retarget(logic, ids) {
 }
 // when one dot leads to several steps they run in the order of their lines. Older projects went by height instead, so theirs are put in that order
 export function inOrder(wires, logic) { if (logic.order) return wires; const at = new Map(logic.nodes.map((n) => [n.id, n.y])); return wires.sort((a, b) => at.get(a.to) - at.get(b.to)); }
+// the other sites that steps talk to, so a published page is allowed to reach them. An address that's only known while the page runs could be any
+export function hostsOf(pr) {
+  const out = new Set();
+  for (const p of pr.pages) {
+    if (!p.logic?.nodes?.length) continue; const l = expand(p.logic, pr.steps), start = new Map(l.vars.map((v) => [low(v.name), v.value])), fed = new Set(l.wires.map((w) => `${w.to} ${w.into}`));
+    for (const n of l.nodes) {
+      const live = ['hears', 'tellout'].includes(n.t); if (!live && n.t !== 'fetch') continue; if (live && !visible(n).some((f) => f.k === 'url')) continue; const sock = live && (n.t === 'tellout' || n.p.op === 'socket');
+      const said = String(n.p.url ?? '').trim(), full = fed.has(`${n.id} url`) ? '{}' : said.replace(/^\{([^{}]+)\}/, (all, k) => String(start.get(low(k)) || all)); if (!full) continue;
+      const m = /^(https?|wss?):\/\/([\w.-]+(?::\d+)?)(?=[/?#]|$)/i.exec(full); if (m) { const safe = /^(https|wss)$/i.test(m[1]); out.add(`${sock ? (safe ? 'wss' : 'ws') : safe ? 'https' : 'http'}://${m[2].toLowerCase()}`); } else if (/\{/.test(full)) out.add(sock ? 'wss:' : 'https:');
+    }
+  }
+  return [...out];
+}
 // element ids become classes, pages become addresses, and unfinished parts are left out
 export function forSite(logic, env) {
   if (!logic?.nodes?.length) return null; logic = expand(logic, env.steps);
@@ -170,7 +202,7 @@ export function forSite(logic, env) {
     if (f.t === 'el') { const e = v && env.find(v); return [f.k, e ? `.${e.cls}` : '']; }
     if (f.t === 'screen') { const { show, hide } = screenParts(env.page, v), cls = (l) => l.map((e) => `.${e.cls}`); return [f.k, show.length + hide.length ? { show: cls(show), hide: cls(hide) } : '']; }
     return [f.k, f.t === 'page' && String(v).startsWith('page:') ? env.href(v) : files(v)];
-  }).filter(([, v]) => v !== '')), ...Object.fromEntries(visible(n).filter((f) => f.t === 'val' && n.p[f.k + PART] && plugged.has(`${n.id} ${f.k}`)).map((f) => [f.k + PART, n.p[f.k + PART]])), ...(extras(n) ? { more: extras(n) } : {}), ...(n.t === 'switch' ? { cases: cases(n.p) } : {}), ...(n.t === 'addrow' ? { cols: n.p.cols || [] } : {}), ...(n.t === 'code' ? { ins: visible(n).map((f) => [f.k, f.t === 'el' ? 1 : 0]), gives: n.p.shape.gives.map((g) => g[0]) } : {}) } }));
+  }).filter(([, v]) => v !== '')), ...Object.fromEntries(visible(n).filter((f) => f.t === 'val' && n.p[f.k + PART] && plugged.has(`${n.id} ${f.k}`)).map((f) => [f.k + PART, n.p[f.k + PART]])), ...(extras(n) ? { more: extras(n) } : {}), ...(n.t === 'switch' ? { cases: cases(n.p) } : {}), ...(n.t === 'addrow' ? { cols: n.p.cols || [] } : {}), ...(['getrows', 'saverow'].includes(n.t) ? { types: Object.fromEntries(fieldsOf(n.p.table).map((f) => [f.name, f.type])), read: SITE().tables.find((t) => t.name === n.p.table)?.access?.read || 'admin' } : {}), ...(n.t === 'code' ? { ins: visible(n).map((f) => [f.k, f.t === 'el' ? 1 : 0]), gives: n.p.shape.gives.map((g) => g[0]) } : {}) } }));
   const has = (n, list, k) => shape(n)[list].some((x) => x[0] === k);
   const wires = logic.wires.filter((w) => at.has(w.from) && at.has(w.to) && (has(at.get(w.from), w.into === 'in' ? 'out' : 'gives', w.port)) && (w.into === 'in' || visible(at.get(w.to)).some((f) => f.k === w.into)));
   inOrder(wires, logic);
@@ -210,6 +242,12 @@ export function logicProblems(page, find, pages) {
     if (d.g === 'event') { if (!gone.has(n.id)) say('has nothing after it, so nothing happens', '', { soft: true }); if (n.t === 'named' && low(n.p.name) && !tells.has(low(n.p.name))) say(`is never used. No Tell step says “${n.p.name}”`, '', { soft: true }); }
     else if (d.takes && !inn.has(n.id) && !(n.t === 'code' && used.has(n.id))) say('has nothing leading to it, so it never runs', '', { soft: true });
     else if (!d.takes && !used.has(n.id)) say('works something out, but nothing uses it', '', { soft: true });
+    const site = SITE();
+    if (['signed', 'me', 'signin', 'signout'].includes(n.t) && !site.auth) { say('needs sign-in, which is off. Turn it on under Data', ''); continue; }
+    if (n.t === 'signin' && n.p.op && n.p.op !== 'with' && site.db !== 'supabase') say('can’t use email or passwords here. That needs Supabase, so choose a service', 'op');
+    if (['hears', 'tellout'].includes(n.t) && n.p.op === 'room' && site.db !== 'supabase') say('needs Supabase to reach everyone on your site. Choose it under Data', 'op');
+    if (site.check && (n.t === 'signin' && n.p.op && n.p.op !== 'with' || n.t === 'saverow' && n.p.op !== 'change' && site.db !== 'supabase')) say(n.t === 'signin' ? 'can’t pass the spam check that’s on under Data. Use a sign-in form instead' : 'only works for people who are signed in, because the spam check is on under Data. For everyone else, use a save form', '', { soft: n.t !== 'signin' });
+    for (const f of visible(n)) { const v = n.p[f.k]; if (typeof v === 'string' && v.length > 11 && (findSecret(v) || likelyKeys(/key|token|secret|password/i.test(f.k + (typeof f.l === 'string' ? f.l : '')) ? `key="${v}"` : v, site.okay).length)) say('has what looks like a secret key. Everyone who visits could read it, so keep it under Data > Services', f.k); }
     for (const f of visible(n)) {
       const v = n.p[f.k] ?? f.d, plugged = fed.has(`${n.id} ${f.k}`);
       if (plugged) { for (const [all, wrong, near] of unknown(n.p[f.k + PART], names, ['this'])) say(`uses ${all}, but there’s no value called “${wrong}”`, f.k, near ? { fix: near, put: n.p[f.k + PART].replace(all, () => all.replace(wrong, () => near)), in: f.k + PART } : {}); continue; }
@@ -217,6 +255,9 @@ export function logicProblems(page, find, pages) {
       else if (f.t === 'var') { if (!l.vars.some((x) => x.id === v && (!f.kind || x.type === f.kind))) say(`needs ${f.kind ? 'a table' : 'a value'}`, f.k); }
       else if (f.t === 'told') { if (!low(v)) say('needs the name of a “When told to” step', f.k); else if (!told.has(low(v))) { const near = closest(v, l.nodes.filter((x) => x.t === 'named').map((x) => x.p.name).filter(Boolean)); say(`says “${v}”, but no “When told to” step has that name`, f.k, near ? { fix: near, put: near } : {}); } }
       else if (f.t === 'col') { const c = l.vars.find((x) => x.id === n.p.var)?.cols; if (c && v && v !== '*' && v !== 'id' && !c.includes(v)) say(`uses the column “${v}”, which is gone`, f.k); }
+      else if (f.t === 'dbtable') { if (!site.db) say('needs a database. Add one under Data', f.k); else if (!site.tables.some((t) => t.name === v)) say(v ? `uses the database table “${v}”, which is gone` : site.tables.length ? 'needs a table' : 'needs a database table. Add one under Data', f.k); }
+      else if (f.t === 'dbcol') { if (v && site.tables.some((t) => t.name === n.p.table) && !(f.id && v === 'id') && !fieldsOf(n.p.table).some((x) => x.name === v)) say(`uses the column “${v}”, which is gone`, f.k); }
+      else if (f.t === 'way') { if (!site.ways.some((w) => w[0] === v)) say(v ? 'uses a service that’s turned off under Data' : 'needs a service', f.k); }
       else if (f.t === 'screen') { if (!page.screens?.some((s) => s.id === v)) say(v ? 'goes to a screen that’s gone' : 'needs a screen', f.k); }
       else if (f.t === 'page') { if (pages && String(v).startsWith('page:') && !pages.some((p) => `page:${p.id}` === v)) say('goes to a page that’s gone', f.k); }
       else if (f.need && !String(v ?? '').trim()) say(`needs ${f.need}`, f.k);

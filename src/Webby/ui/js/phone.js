@@ -3,7 +3,9 @@ import { state } from './store.js';
 import * as st from './store.js';
 import { call, hear } from './host.js';
 import { dialog, toast, seg, row, fill } from './controls.js';
-import { buildSite } from './exporter.js';
+import { buildSite, openKeys } from './exporter.js';
+import { checkKeys } from './secrets.js';
+import { withKeys } from './ask-secrets.js';
 import { qrPicture } from './qr.js';
 
 let on = null, secure = true, repaint = null, timer = 0, sending = false, again = false, onchange = () => {};
@@ -22,7 +24,7 @@ export async function phoneDialog() {
   if (repaint) return; const box = h('div', { class: 'phonebox' }), info = await call('phone.info'); let ready = info.helper.ready, busy = '', wrong = '';
   const start = async () => {
     wrong = ''; busy = secure ? 'Asking Cloudflare for a link…' : 'Starting…'; draw(); const path = state.path;
-    try { const s = await call('phone.start', { secure, site: buildSite({ preview: true }) }); busy = ''; changed({ ...s, path, name: state.project.name, secure }); } catch (e) { busy = ''; wrong = e.message; draw(); }
+    try { const site = await withKeys(async () => { const b = buildSite({ preview: true }); checkKeys(b.files, openKeys(state.project)); return b; }), s = await call('phone.start', { secure, site }); busy = ''; changed({ ...s, path, name: state.project.name, secure }); } catch (e) { busy = ''; wrong = e.message; draw(); }
   };
   const get = async () => { wrong = ''; busy = 'Downloading… 0%'; draw(); hear('phoneHelper', (e) => { busy = `Downloading… ${Math.round(e.done * 100)}%`; const p = box.querySelector('.busy'); if (p) p.textContent = busy; }); try { await call('phone.helper'); ready = true; busy = ''; await start(); } catch (e) { busy = ''; wrong = e.message; draw(); } };
   const draw = () => {

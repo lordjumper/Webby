@@ -4,6 +4,7 @@ import { call, hear } from './host.js';
 import { dialog, confirmBox, toast, iconBtn, row, text, select, toggle } from './controls.js';
 import { picture } from './board.js';
 import { finishSite } from './exporter.js';
+import { withKeys } from './ask-secrets.js';
 import { envNeeds, dataOf } from './integrations.js';
 import { langsOf, langName, phrases, said, outdated, translate, onlyOnce, isRtl } from './output.js';
 const { state } = st;
@@ -102,7 +103,7 @@ export async function publishDialog({ checks, more, all, prefs, keepPrefs }) {
     if (busy) return false;
     busy = true; step('Getting the site ready');
     try {
-      const site = await finishSite({ shrink: pr.shrink !== false, online: true, tell: (n, of) => step('Shrinking pictures', n / of) });
+      const site = await withKeys(() => finishSite({ shrink: pr.shrink !== false, online: true, tell: (n, of) => step('Shrinking pictures', n / of) }));
       let r = await call('publish.run', { ...site, host, name, needs });
       if (r.exists) { if (!(await confirmBox('Replace that site?', `You already have a site called “${name}” on ${HOSTS[host]}. Publishing replaces what is on it.`, 'Replace it', true))) return false; r = await call('publish.run', { ...site, host, name, needs, replace: true }); }
       keepPrefs({ host }); shut(); published(r, host, d);

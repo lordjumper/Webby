@@ -10,6 +10,7 @@ import { initInspector, showTab, goSetting, showEvery } from './inspector.js';
 import { initTimeline, toggleTimeline, play, step, keysPicked, pickKeys, pickAllKeys, deleteKeys, copyKeys, pasteKeys, nudgeKeys } from './timeline.js';
 import { initCode, openCode, closeCode, codeOpen } from './code.js';
 import { buildSite, finishSite } from './exporter.js';
+import { withKeys } from './ask-secrets.js';
 import { problems } from './integrations.js';
 import { TEMPLATES } from './elements.js';
 import { langsOf, langName, checkRedirects, onlyOnce, phrases, said } from './output.js';
@@ -238,7 +239,7 @@ function checks() {
 }
 async function exportDialog() {
   if (isEditing()) endEdit();
-  let site; try { site = await finishSite(); } catch (e) { return fail(e); }
+  let site; try { site = await withKeys(() => finishSite()); } catch (e) { return fail(e); }
   const prefs = { zip: false, ...(info.prefs || {}) }, pr = state.project, warn = checks();
   let dir = prefs.dir || info.exportsDir;
   const name = h('input', { class: 'in', value: pr.name.replace(/[<>:"/\\|?*]/g, '-') }), where = h('button', { class: 'in filebtn', title: dir, onclick: async () => { const d = await call('export.pick'); if (d) { dir = d; where.firstChild.textContent = d; } } }, h('span', {}, dir));
@@ -253,7 +254,7 @@ async function exportDialog() {
     try {
       const c = await call('export.check', { dir, name: name.value });
       if (c.exists && !c.ours && !confirm(`"${c.path}" already has files in it that Webby didn't put there. Files with the same names will be replaced. Continue?`)) return false;
-      if (state.project.shrink !== false) site = await finishSite({ shrink: true });
+      if (state.project.shrink !== false) site = await withKeys(() => finishSite({ shrink: true }));
       const r = await call('export.run', { ...site, dir, name: name.value, zip: prefs.zip });
       info.prefs = { ...prefs, dir }; call('app.prefs', { prefs: info.prefs });
       shut(); done(r, site.assetRoot, site.saved); return false;

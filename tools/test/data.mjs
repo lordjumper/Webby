@@ -39,6 +39,8 @@ try {
   for (const k of ['Record list', 'Save form', 'Pay button', 'Title']) { const e0 = a.errors.length; await a.ev(`let n;M.walk(st.root(),x=>{if(x.name===${J(k)})n=x});st.select(n.id);(await import('./js/inspector.js')).showTab('settings');return 1`); await sleep(60); ok(`settings for ${k}`, a.errors.length === e0 && await a.ev(`document.querySelector('#right').textContent.length>80`)); }
   await a.shot('inspector.png');
   await a.key('p', 'KeyP', 80, 2); await sleep(1500); await a.shot('preview.png'); await a.key('p', 'KeyP', 80, 2);
+  // the same tables from Logic, for whoever is signed in
+  await a.ev(`const N=await import('./js/logic-nodes.js'),n=(id,t,x,p={})=>({id,t,x,y:0,p:{...N.defaults(t),...p}}),g='guest_book';st.commit(()=>{state.project.pages[1].logic={order:1,groups:[],vars:[{id:'v',name:'v',type:'list',value:[],keep:true},{id:'w',name:'w',type:'text',value:'',keep:true}],nodes:[n('a','signed',0),n('b','saverow',300,{table:g,f_title:'By Logic',f_link:'https://a.test'}),n('c','saverow',600,{table:g,op:'change',f_title:'By {w}'}),n('d','getrows',900,{table:g,col:'title',v:'By Ann',whose:'mine'}),n('e','set',1200,{var:'v'}),n('f','deleterow',1500,{table:g}),n('s','set',150,{var:'w'}),n('x','set',1800,{var:'w'})],wires:['a out s in','a name s v','s out b in','b out c in','b id c id','c out d in','d out e in','d out e v','e out f in','b id f id','b failed x in','b error x v'].map(w=>{const [from,port,to,into]=w.split(' ');return {from,port,to,into}})}});return 1`);
   const r = await run('shop'), P = (f) => join(r.path, f), txt = (f) => readFileSync(P(f), 'utf8');
   for (const f of ['public/index.html', 'public/js/webby-data.js', 'server/handler.mjs', 'server/database.mjs', 'api/index.mjs', 'netlify/functions/api.mjs', 'vercel.json', 'netlify.toml', 'package.json', '.env.example', '.gitignore', 'database.sql', 'SETUP.md']) ok(`export has ${f}`, existsSync(P(f)));
   ok('pages hold nothing about the server', !/STRIPE|secret|GOOGLE_CLIENT|api\.stripe/i.test(txt('public/js/data-config.js')) && !/STRIPE_|GOOGLE_CLIENT|api\.stripe/i.test(txt('public/index.html')));
@@ -67,6 +69,8 @@ try {
   await b.go('http://localhost:5500/index.html'); const saved = await b.ev(fill); ok('signed-in save works and shows up', /sent.*From Ann/s.test(saved), saved);
   ok('delete shows only on own records', await b.ev(`[...document.querySelectorAll('[data-delete]')].filter(x=>!x.hidden).length`) === 1);
   await b.ev(`(async()=>{const d=[...document.querySelectorAll('[data-delete]')].find(x=>!x.hidden);d.click();d.click();await new Promise(r=>setTimeout(r,600))})()`); ok('delete works', (await db.query(`select count(*)::int n from guest_book where title='From Ann'`)).rows[0].n === 0);
+  await b.go('http://localhost:5500/login.html'); const kept = await b.until(`localStorage['webby-logic:v']&&[JSON.parse(localStorage['webby-logic:v']),JSON.parse(localStorage['webby-logic:w'])]`); ok('Logic saves, changes and finds a row in the real database', kept?.[0].length === 1 && kept[0][0].title === 'By Ann' && kept[0][0].mine === true && kept[1] === 'Ann', [kept, log.slice(-300)]);
+  await sleep(400); ok('and deletes it', (await db.query("select count(*)::int n from guest_book where title like 'By %'")).rows[0].n === 0);
   ok('page scripts cannot read the session', await b.ev(`!document.cookie.includes('session')`));
   ok('server files are not served', (await fetch('http://localhost:5500/../server/config.mjs')).status === 404 && (await fetch('http://localhost:5500/%2e%2e%2f.env')).status === 404);
 

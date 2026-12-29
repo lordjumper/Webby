@@ -4,6 +4,7 @@ import { text, select, toggle, row, iconBtn, dialog, confirmBox, toast, menu } f
 import { addBlog } from './elements.js';
 import { SCHEMAS, schemaFor } from './schema.js';
 import { call } from './host.js';
+import { likelyKeys } from './secrets.js';
 import { allTables, DBS, DB_NOTES, SIGNINS, FIELD_TYPES, RULES, SERVICES, WIDGETS, dataOf, usesServer, findSecret, envNeeds, setupSql, problems } from './integrations.js';
 const { state } = st;
 const D = () => dataOf(state.project);
@@ -114,7 +115,7 @@ function apiDialog(old, index) {
     else if ((a.params || []).some((p) => !p.name)) wrong = 'Write what visitors may send as one name per line.';
     else if ((a.headers || []).some((x) => !/^[\w-]+$/.test(x.name))) wrong = 'Write headers as Name: value.';
     else if ((a.headers || []).some((x) => /auth|key|token|secret/i.test(x.name) && !/\{\{\w+\}\}/.test(x.value))) wrong = 'Don’t type the key itself. Write {{A_NAME}} and add the real key in your host’s settings.';
-    const leak = findSecret(JSON.stringify(a)); if (leak) wrong = `That includes ${leak}. Write {{A_NAME}} instead and add the real key in your host’s settings.`;
+    const leak = findSecret(JSON.stringify(a)) || (likelyKeys(JSON.stringify(a)).length ? 'what looks like a key' : ''); if (leak) wrong = `That includes ${leak}. Write {{A_NAME}} instead and add the real key in your host’s settings.`;
     if (wrong) { toast(wrong); return false; }
     put((x) => { if (index < 0) x.apis.push(a); else x.apis[index] = a; });
   }, 'primary']], { width: 560 });

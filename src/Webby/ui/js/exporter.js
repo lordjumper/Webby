@@ -3,14 +3,18 @@ import { state } from './store.js';
 import { BASE_CSS, scrollbarCss, featureCss, themeCss, treeCss, renderHtml, describe, attrString, googleFontsUrl, linkedIds } from './generate.js';
 import { esc } from './util.js';
 import { fileName, langsOf, onlyOnce, isRtl, checkRedirects, forVercel, forNetlify, ownLink, liveHeaders } from './output.js';
-import { forSite } from './logic-nodes.js';
+import { forSite, knowSite } from './logic-nodes.js';
+import { PROJECT_URL } from './host.js';
+import { checkKeys } from './secrets.js';
 import { shrinkSite } from './shrink.js';
-import { dataOf, publicConfig, widgetJs, hasWidgets, packageSite, findSecret, blogOf, widgetHosts } from './integrations.js';
+import { dataOf, publicConfig, widgetJs, hasWidgets, packageSite, blogOf, widgetHosts, SIGNINS, signIns } from './integrations.js';
 
 const LIBS = { anime: 'anime.min.js', lenis: 'lenis.min.js', lottie: 'lottie.min.js', '3d': 'webby-3d.js' };
 const fileOf = (p) => fileName(state.project, p);
 const nameOf = (p) => { const n = fileOf(p).replace('.html', ''); return n === 'index' && !state.project.pages.some((q) => q !== p && q.slug === 'home') ? 'home' : n; };
 
+knowSite(() => { const d = state.project?.data || {}, db = d.db || ''; return { db, tables: db ? d.tables || [] : [], auth: !!db && !!d.auth?.on, ways: db && d.auth?.on ? signIns(d).map((k) => [k, SIGNINS[k][0]]) : [], check: !!d.turnstile, okay: state.project ? openKeys(state.project) : [] }; });
+const DATA_STEPS = ['getrows', 'saverow', 'deleterow', 'signed', 'me', 'signin', 'signout'];
 export function buildSite({ preview = false, show = null, watch = null } = {}) {
   const pr = state.project, d = dataOf(pr), blog = blogOf(d), widgets = !preview && hasWidgets(d), assets = new Set(), lives = new Set(), allFeatures = new Set(), usedLibs = new Set(), files = [];
   const linked = linkedIds(pr).add(show), index = new Map();
@@ -39,7 +43,7 @@ export function buildSite({ preview = false, show = null, watch = null } = {}) {
     const body = describe(p.root, env, null);
     if (p.guard && d.db && d.auth.on) body.attrs['data-guard'] = '';
     const inner = p.root.children.map((c) => renderHtml(c, env, 1, p.root)).join('');
-    env.steps = pr.steps; const logic = forSite(p.logic, env); if (logic?.nodes.some((n) => n.t === 'move' && n.p.op === 'own')) env.features.add('click-anim'); if (logic) usedLibs.add('logic');
+    env.steps = pr.steps; const logic = forSite(p.logic, env); if (logic?.nodes.some((n) => n.t === 'move' && n.p.op === 'own')) env.features.add('click-anim'); if (logic) usedLibs.add('logic'); if (logic?.nodes.some((n) => DATA_STEPS.includes(n.t) || n.p.op === 'room')) env.libs.add('data');
     env.sealed = env.features.has('live'); env.features.forEach((f) => allFeatures.add(f)); env.libs.forEach((l) => usedLibs.add(l));
     return { p, lang, up, env, body, inner, logic, js: pageJs(p), css: treeCss(p.root, { prefix: '../../' }) + (p.css?.trim() ? `\n/* Custom code */\n${p.css.trim()}\n` : '') };
   });
@@ -99,12 +103,17 @@ function plainExtras(pr, site, online) {
   if (moved.length || rules.length) files.push({ path: 'vercel.json', text: `${JSON.stringify({ $schema: 'https://openapi.vercel.sh/vercel.json', ...(moved.length ? { redirects: forVercel(moved) } : {}), ...(rules.length ? { headers: rules.map(([at, l]) => ({ source: `${at}(.*)`, headers: l.map(([key, value]) => ({ key, value })) })) } : {}) }, null, 2)}\n` });
   return { ...site, files };
 }
+// keys the person said are meant for everyone, and the ones Webby puts on the page itself
+export const openKeys = (pr) => [...(pr.publicKeys || []), pr.data?.supabase?.key, pr.data?.turnstile].filter(Boolean);
+// files people added that hold words, which can carry a key as easily as code can
+const textFiles = (assets) => Promise.all(assets.filter((a) => /\.(txt|json|m?js|csv|xml|md|env|html?|ya?ml|ini|log|toml)$/i.test(a)).map(async (path) => ({ path, text: await fetch(PROJECT_URL + path.split('/').map(encodeURIComponent).join('/')).then((r) => (r.ok ? r.text() : '')).catch(() => '') })));
 export async function finishSite({ shrink = false, online = false, tell } = {}) {
   const pr = state.project;
-  let built = buildSite();
+  let built = buildSite(); const d = dataOf(pr);
+  checkKeys([...built.files, { path: 'server/', text: JSON.stringify(d.apis) }, ...await textFiles(built.assets)], openKeys(pr));
   // some sites can't read WebP share images
   if (shrink) built = await shrinkSite(built, new Set([pr.favicon, ...pr.pages.map((p) => p.image)].filter(Boolean)), tell);
   const site = plainExtras(pr, await packageSite(pr, built, fileOf), online);
-  for (const f of site.files) { const s = findSecret(f.text); if (s) throw new Error(`Export stopped: ${f.path.replace('public/', '')} contains ${s}. Take it out, then replace that key at the service.`); }
+  checkKeys(site.files.map((f) => ({ ...f, sure: true })));
   return site;
 }

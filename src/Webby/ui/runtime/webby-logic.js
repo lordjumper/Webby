@@ -12,6 +12,8 @@
   // a table is a list of rows, and every row has an id
   const part = (o, k) => (o && typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined), newId = () => Math.random().toString(36).slice(2, 10);
   const table = (v) => { const seen = new Set(); return (Array.isArray(v) ? v : []).filter((r) => r && typeof r === 'object' && !Array.isArray(r)).map((r) => { let id = str(part(r, 'id')); while (!id || seen.has(id)) id = newId(); seen.add(id); return { ...r, id }; }); };
+  const unpack = (text) => { try { return JSON.parse(text); } catch { return text; } };
+  const dig = (x, path) => { for (const k of str(path).split('.').map((q) => q.trim()).filter(Boolean)) x = Array.isArray(x) && !/^\d+$/.test(k) ? x.map((q) => q?.[k]) : x?.[k]; return x ?? ''; };
   const isRow = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const kinds = { table, number: num, yesno: yes, list: (v) => [...list(v)], text: str };
   const within = (n, max) => Math.min(max, Math.max(0, Math.floor(num(n)) || 0));
@@ -133,6 +135,7 @@
       try { const f = VALUES[n.t]; return f ? f(n, (k) => get(n, k, ctx), ctx, port) : ''; } finally { ctx.deep--; }
     };
     const VALUES = {
+      me: (n, g, ctx, port) => (port === 'in' ? !!me : str(me?.[port])),
       value: (n) => vars.get(n.p.var)?.now ?? '', words: (n, g) => { const v = n.p.v ?? ''; return typeof v === 'string' && /\{this[ .}]/i.test(v) ? fill(v, { this: g('x') }) : g('v'); }, field: (n, g, ctx) => { const v = read(el(n, ctx)); return typeof v === 'object' ? Object.values(v).join(', ') : v; },
       math: (n, g) => MATHS[n.p.op || 'add'](num(g('a')), num(g('b'))), test: (n, g, ctx) => holds(n, ctx),
       both: (n, g) => (n.p.op === 'or' ? yes(g('a')) || yes(g('b')) : n.p.op === 'not' ? !yes(g('a')) : yes(g('a')) && yes(g('b'))),
@@ -196,6 +199,40 @@
       ctx.copy = c;
     }
     function drop(e) { const f = document.activeElement; if (e.hasAttribute('data-copy') && f && e.contains(f)) { const p = pathIn(e, f); if (p) { refocus = { o: e.webbyOf, tag: e.webbyTag, path: p }; setTimeout(() => { refocus = null; }, 500); } } e.remove(); }
+    // messages. Steps with the same address or channel share one line, so a page never hears itself
+    const lines = new Map(), ears = new Map(); let tuning = 0, me = null;
+    const line = (op, to) => {
+      const key = `${op} ${to}`; if (lines.has(key)) return lines.get(key);
+      const l = { on: new Set(), state: '', end: () => {}, send: async () => false, ready: false }; let tries = 0, again = 0, over = false; lines.set(key, l);
+      const say = (port, x) => { if (over) return; if (port !== 'out') { if (l.state === port) return; l.state = port; l.ready = port === 'open'; if (l.ready) { tries = 0; l.wake?.(); } } l.on.forEach((f) => f(port, x)); };
+      const later = (join) => { say('lost'); clearTimeout(again); if (!over) again = setTimeout(join, Math.min(30000, 1000 * 2 ** tries++) * (0.75 + Math.random() / 2)); };
+      const opened = () => (l.ready ? true : new Promise((done) => { const t = setTimeout(() => done(false), 10000), was = l.wake; l.wake = () => { was?.(); clearTimeout(t); done(true); }; }));
+      let shut = () => {};
+      if (op === 'live') { const join = () => { if (over) return; let s; try { s = new EventSource(to); } catch { return later(join); } shut = () => s.close(); s.onopen = () => say('open'); s.onmessage = (e) => say('out', unpack(e.data)); s.onerror = () => { if (s.readyState === 2) later(join); else say('lost'); }; }; join(); }
+      if (op === 'socket') {
+        let s; const join = () => { if (over) return; try { s = new WebSocket(to); } catch { return later(join); } shut = () => s.close(); s.onopen = () => say('open'); s.onmessage = async (e) => say('out', unpack(typeof e.data === 'string' ? e.data : await e.data.text())); s.onclose = () => later(join); }; join();
+        l.send = async (v) => { if (!await opened() || s.readyState !== 1) return false; s.send(typeof v === 'object' ? JSON.stringify(v) : str(v)); return true; };
+      }
+      if (op === 'page') { const s = new BroadcastChannel(`webby ${to}`); shut = () => s.close(); s.onmessage = (e) => say('out', e.data); l.send = async (v) => { s.postMessage(v); return true; }; setTimeout(() => say('open')); }
+      if (op === 'room') {
+        const sb = window.webby?.supabase; if (sb) { const s = sb.channel(`webby ${to}`, { config: { broadcast: { self: false, ack: true } } }); shut = () => sb.removeChannel(s); s.on('broadcast', { event: 'message' }, (m) => say('out', m.payload?.v ?? '')).subscribe((x) => say(x === 'SUBSCRIBED' ? 'open' : 'lost')); l.send = async (v) => await opened() && await s.send({ type: 'broadcast', event: 'message', payload: { v } }) === 'ok'; }
+        else setTimeout(() => say('lost'));
+      }
+      l.end = () => { over = true; clearTimeout(again); lines.delete(key); shut(); };
+      return l;
+    };
+    const lineTo = (n, g) => { const op = n.p.op || (n.t === 'hears' ? 'live' : 'socket'), to = op === 'live' ? safeUrl(g('url'), /^https?:$/) : op === 'socket' ? safeUrl(g('url'), /^wss?:$/) : str(g('name')).trim() || 'main'; return [op, to]; };
+    // an address or channel can hold a {value}, so look again when one changes
+    function tune() {
+      for (const [n, ear] of ears) {
+        const [op, to] = lineTo(n, (k) => get(n, k, { out: {}, deep: 0, run: { left: LIMIT } })); if (ear.to === to) continue; const old = ear.line; old?.on.delete(ear.f); ear.to = to; ear.line = null;
+        if (to) { const l = ear.line = line(op, to); l.on.add(ear.f); if (l.state) { const now = l.state; queueMicrotask(() => ear.f(now)); } } if (old && !old.on.size) old.end();
+      }
+    }
+    // the database and signing in, through webby-data.js. When something fails, the reason goes out with it
+    const site = () => { if (!window.webby) throw new Error('This page has no database or sign-in.'); return window.webby; };
+    const tried = (f) => async (n, g, ctx) => { const key = `${n.id}.error`; ctx.out[key] = ''; try { return await f(n, g, ctx) || 'out'; } catch (e) { ctx.out[key] = e.message; return 'failed'; } finally { ctx.run.left = LIMIT; } };
+    const cell = (type, v) => (str(v).trim() === '' ? null : type === 'yesno' ? yes(v) : type === 'number' || type === 'integer' ? (Number.isFinite(Number(v)) ? Number(v) : str(v)) : str(v));
     async function put(v, to, ctx) {
       if (!v) return;
       // only lists and tables need writing out to see whether they changed
@@ -203,6 +240,7 @@
       if (plain(old) && plain(v.now) ? Object.is(old, v.now) : (text = JSON.stringify(v.now)) === JSON.stringify(old)) return;
       T?.put(v.id, v.name, v.now, ctx.run);
       if (v.keep) try { localStorage.setItem(v.key, text ?? JSON.stringify(v.now)); } catch { }
+      if (ears.size) { clearTimeout(tuning); tuning = setTimeout(tune, 400); }
       for (const id of watch.get(v.id) || []) await follow(id, 'out', { ...ctx, out: { ...ctx.out, [`${id}.value`]: v.now } });
     }
     const CHANGE = {
@@ -246,11 +284,30 @@
         const key = `${n.id}.out`, u = safeUrl(g('url'), /^https?:$/), how = { send: 'POST', put: 'PUT', delete: 'DELETE' }[n.p.op], says = how && how !== 'DELETE'; ctx.out[key] = ''; ctx.out[`${n.id}.status`] = 0; if (!u) return 'failed';
         try {
           const a = new AbortController(), t = setTimeout(() => a.abort(), 20000), v = says ? g('v') : null, res = await fetch(u, { signal: a.signal, ...(how ? { method: how } : {}), ...(says ? { headers: { 'content-type': typeof v === 'string' && !/^[{[]/.test(v.trim()) ? 'text/plain' : 'application/json' }, body: typeof v === 'string' ? v : JSON.stringify(v) } : {}) }), body = await res.text(); clearTimeout(t); ctx.run.left = LIMIT; ctx.out[`${n.id}.status`] = res.status;
-          let x = body; try { x = JSON.parse(body); } catch { }
-          for (const k of str(n.p.path).split('.').map((q) => q.trim()).filter(Boolean)) x = Array.isArray(x) && !/^\d+$/.test(k) ? x.map((q) => q?.[k]) : x?.[k];
-          ctx.out[key] = x ?? ''; return res.ok ? 'out' : 'failed';
+          ctx.out[key] = dig(unpack(body), n.p.path); return res.ok ? 'out' : 'failed';
         } catch { return 'failed'; }
       },
+      tellout: async (n, g, ctx) => { const [op, to] = lineTo(n, g), v = g('v'); if (!to) return 'failed'; try { return await line(op, to).send(v) ? 'out' : 'failed'; } catch { return 'failed'; } finally { ctx.run.left = LIMIT; } },
+      getrows: tried(async (n, g, ctx) => {
+        const o = (k, v) => { ctx.out[`${n.id}.${k}`] = v; }, all = (l) => { o('out', l); o('first', l[0] ?? ''); o('count', l.length); }; all([]); const t = site().data(n.p.table), col = n.p.col, v = col ? g('v') : ''; if (col && str(v).trim() === '') return;
+        if (col === 'id') return all([await t.get(str(v).trim())]);
+        all(await t.list({ limit: Math.max(1, Math.min(100, Math.floor(num(g('n'))) || 20)), sort: `${n.p.order === 'up' ? '' : '-'}${n.p.sort || 'created_at'}`, mine: n.p.whose === 'mine', where: col ? { [col]: cell(n.p.types?.[col], v) } : {} }));
+      }),
+      saverow: tried(async (n, g, ctx) => {
+        const w = site(), t = w.data(n.p.table), row = {}, id = `${n.id}.id`; ctx.out[id] = '';
+        for (const [k, type] of Object.entries(n.p.types || {})) if (`f_${k}` in n.p || feed.has(`${n.id}.f_${k}`)) row[k] = cell(type, g(`f_${k}`));
+        if (n.p.op === 'change') { const to = str(g('id')).trim(); if (!to) throw new Error('There’s no row id.'); await t.change(to, row); ctx.out[id] = to; return; }
+        // the new row's id only comes back to people who may read it
+        const made = await t.add(row, undefined, n.p.read === 'anyone' || (n.p.read !== 'admin' && !!await w.auth.user())); ctx.out[id] = made?.id ?? '';
+      }),
+      deleterow: tried(async (n, g) => { const id = str(g('id')).trim(); if (!id) throw new Error('There’s no row id.'); await site().data(n.p.table).remove(id); }),
+      signin: tried(async (n, g) => {
+        const a = site().auth, op = n.p.op || 'with', email = str(g('email')).trim(), here = location.href.split('#')[0]; if (op === 'with') { await a.signInWith(n.p.who, here); return 'stop'; }
+        if (op === 'link') { await a.magicLink(email, undefined, here); return 'mail'; }
+        if (op === 'up') { if (!(await a.signUp(email, str(g('password')), undefined, here))?.session) return 'mail'; } else await a.signIn(email, str(g('password')));
+        me = await a.user();
+      }),
+      signout: async () => { try { await site().auth.signOut(); } catch (e) { toast(e.message); } return 'stop'; },
       steer: (n, g, ctx) => {
         const e = el(n, ctx); if (!e || e.webbySteer) return; e.webbySteer = true; const down = new Set(), speed = num(g('n')) || 300, op = n.p.op || 'both', keys = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }; let x = 0, y = 0, last = 0, going = false;
         const tick = (t) => {
@@ -388,10 +445,14 @@
         if (n.p.key && /^(space|arrow)/i.test(name)) k.preventDefault();
         fire(n, { text: name }, { pressed: name });
       }, hear);
+      else if (n.t === 'hears') ears.set(n, { f: (port, x) => fire(n, port === 'out' ? { out: dig(x, n.p.path) } : {}, port === 'out' ? { timed: true } : {}, port) });
       else if (n.t === 'away') document.addEventListener('visibilitychange', () => fire(n, {}, {}, document.hidden ? 'out' : 'back'), hear);
       else if (n.t === 'every') { let i = 0; const ctx = () => ({ out: {}, deep: 0, run: { left: LIMIT } }); const t = setInterval(() => { if ((!n.p.on && !feed.has(`${n.id}.on`)) || yes(get(n, 'on', ctx()))) fire(n, { count: ++i }, { timed: true }); }, Math.max(50, num(n.p.n || 1) * 1000)); stops.signal.addEventListener('abort', () => clearInterval(t)); }
     }
+    if (ears.size) tune();
+    stops.signal.addEventListener('abort', () => { clearTimeout(tuning); ears.clear(); [...lines.values()].forEach((l) => l.end()); });
     all.filter((n) => n.t === 'load').forEach((n) => fire(n));
+    if (all.some((n) => n.t === 'signed' || n.t === 'me')) window.webby?.auth.watch((who) => { if (stops.signal.aborted) return; me = who; all.filter((n) => n.t === 'signed').forEach((n) => fire(n, who ? { name: str(who.name), email: str(who.email), id: str(who.id) } : {}, {}, who ? 'out' : 'no')); });
     return { stop: () => stops.abort(), read: (name) => byName.get(low(name))?.now };
   }
   window.WebbyLogic = { start: (graph, own) => { const go = () => { window.WebbyLogic.page = start(graph, own); }; document.readyState === 'loading' ? addEventListener('DOMContentLoaded', go) : go(); }, marks };

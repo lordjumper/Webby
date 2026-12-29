@@ -2,7 +2,7 @@
 import { h, icon, uid, clone, clamp, drag, $ } from './util.js';
 import * as M from './model.js';
 import * as st from './store.js';
-import { NODES, GROUPS, KINDS, WAYS, defaults, visible, shape, logicProblems, syncColumns, inOrder, leftovers, dropLeftovers, moreSay, addMore, dropMore, extras, parts, PART } from './logic-nodes.js';
+import { theSite, dbFields, NODES, GROUPS, KINDS, WAYS, defaults, visible, shape, logicProblems, syncColumns, inOrder, leftovers, dropLeftovers, moreSay, addMore, dropMore, extras, parts, PART } from './logic-nodes.js';
 import { live, initLive, start as startLive, stop as stopLive, pause as pauseLive, next as nextStep } from './logic-live.js';
 import { readCode, SAMPLE } from './logic-code.js';
 import { codeGuide } from './code-guide.js';
@@ -94,6 +94,8 @@ function tip(at, d) {
 }
 const words = (l) => { const w = l.map((x) => String(typeof x === 'function' ? '' : x).toLowerCase()); return w.length > 1 ? `${w.slice(0, -1).join(', ')} and ${w.at(-1)}` : w[0] || ''; };
 const hints = (d) => ({ onpointerenter: (e) => tip(e.currentTarget, d), onpointerleave: untip, onfocus: (e) => { if (e.currentTarget.matches(':focus-visible')) tip(e.currentTarget, d); }, onblur: untip });
+// something set up under Data, still shown when it's gone from there
+const dbPick = (v, options, set) => select({ value: v, ...(options.some((o) => !o[0]) ? {} : { ph: 'Choose…' }), options: [...options, ...(v && !options.some((o) => o[0] === v) ? [[v, `${v} (gone)`]] : [])], set });
 const tile = (t, d, p) => h('button', { class: `lg-tile is-${d.g}`, 'aria-description': d.say, ...hints(d), oncontextmenu: (e) => { if (t !== 'own' || !p.step) return; e.preventDefault(); untip(); ownMenu({ x: e.clientX, y: e.clientY }, p.step); }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); untip(); add(t, undefined, undefined, null, p); } }, onpointerdown: (e) => {
   if (e.button) return; let ghost;
   drag(e, { cursor: 'grabbing', move: (dx, dy, ev) => { if (!ghost && Math.hypot(dx, dy) < 5) return; untip(); ghost ||= document.body.appendChild(h('div', { class: 'ghost' }, icon(d.i, 15), d.l)); ghost.style.left = `${ev.clientX + 10}px`; ghost.style.top = `${ev.clientY + 10}px`; },
@@ -113,7 +115,7 @@ function dropValue(v) {
 function draw() {
   const active = document.activeElement?.closest?.('.lg-card [data-f]'), key = active && [active.closest('.lg-card').dataset.id, active.dataset.f];
   const l = graph(), bad = new Map(), seen = new Map(); M.walk(st.root(), (n) => { seen.set(n.id, n); }); faults = logicProblems(st.page(), (id) => seen.get(id), state.project.pages); for (const b of faults) bad.set(b.id, [...(bad.get(b.id) || []), b]);
-  const ids = new Set(l.nodes.map((n) => n.id)), plugs = new Map(), every1 = JSON.stringify([l.vars.map((v) => [v.id, v.name, v.type, v.cols]), state.project.pages.map((p) => p.name)]), shut = new Set(groups().filter((g) => g.shut).map((g) => g.id));
+  const ids = new Set(l.nodes.map((n) => n.id)), plugs = new Map(), every1 = JSON.stringify([l.vars.map((v) => [v.id, v.name, v.type, v.cols]), state.project.pages.map((p) => p.name), theSite()]), shut = new Set(groups().filter((g) => g.shut).map((g) => g.id));
   for (const w of l.wires) for (const id of new Set([w.from, w.to])) { const at = plugs.get(id); at ? at.push(w) : plugs.set(id, [w]); }
   cards.forEach((c, id) => { if (!ids.has(id)) { c.el.remove(); cards.delete(id); sel.delete(id); writing.delete(id); } }); if (big && !writing.has(big.id)) shrink();
   const names = new Map([...seen].map(([id, n]) => [id, n.name])), grown = [], told = [...new Set(l.nodes.filter((n) => n.t === 'named' && n.p.name).map((n) => n.p.name))];
@@ -142,6 +144,9 @@ function card(n, d, l, problems = [], names) {
     else if (f.t === 'pick') c = select({ value: v, options: f.o, set: (x) => put(f.k, x) });
     else if (f.t === 'color') c = color({ value: v, set: (x) => put(f.k, x, `${id}:${f.k}`), clear: false });
     else if (f.t === 'screen') c = screenSelect(v, (x) => put(f.k, x), () => { cards.get(id).sig = ''; soon(); });
+    else if (f.t === 'dbtable') c = dbPick(v, theSite().tables.map((t) => [t.name, t.name.replace(/_/g, ' ')]), (x) => put(f.k, x));
+    else if (f.t === 'dbcol') c = dbPick(v, [['', f.none], ...(f.id ? [['id', 'Row id']] : []), ...dbFields(n.p.table).map((x) => [x.name, x.name.replace(/_/g, ' ')])], (x) => put(f.k, x));
+    else if (f.t === 'way') c = dbPick(v, theSite().ways, (x) => put(f.k, x));
     else if (f.t === 'page') c = select({ value: v, options: [['again', 'Start this page again'], ...state.project.pages.map((p) => [`page:${p.id}`, p.name]), ['url', 'A web address']], set: (x) => put(f.k, x) });
     else if (f.t === 'var') c = select({ value: v && l.vars.some((x) => x.id === v) ? v : '', ph: 'Choose…', options: [...l.vars.filter((x) => !f.kind || x.type === f.kind).map((x) => [x.id, x.name]), ['+', f.kind ? 'New table…' : 'New value…']], set: (x) => { if (x !== '+') return put(f.k, x); cards.get(id).sig = ''; soon(); valueDialog(null, (made) => put(f.k, made.id), f.kind); } });
     else if (f.t === 'cases') c = chips(String(v ?? ''), (x) => put(f.k, x));

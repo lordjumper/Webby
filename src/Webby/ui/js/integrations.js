@@ -1,3 +1,5 @@
+import { hostsOf } from './logic-nodes.js';
+export { findSecret } from './secrets.js';
 import { fileName, checkRedirects, forVercel, forToml, liveHeaders } from './output.js';
 export const DBS = { supabase: 'Supabase', postgres: 'PostgreSQL', mysql: 'MySQL', mongo: 'MongoDB' };
 export const DB_NOTES = {
@@ -105,13 +107,6 @@ else if (choice !== 'no') {
 `;
 }
 
-export function findSecret(text) {
-  const t = String(text || '');
-  const rules = [[/\bsb_secret_[\w-]{6,}/, 'a Supabase secret key'], [/\b[sr]k_(live|test)_\w{10,}/, 'a Stripe secret key'], [/\bwhsec_\w{10,}/, 'a webhook secret'], [/\bsk-[A-Za-z0-9_-]{20,}/, 'an AI service key'], [/\bxox[abeprs]-[\w-]{10,}/, 'a Slack token'], [/\bAKIA[A-Z0-9]{16}\b/, 'an AWS key'], [/\bre_[A-Za-z0-9]{6,}_[A-Za-z0-9]{12,}/, 'a Resend key'], [/\bSG\.[\w-]{16,}\.[\w-]{16,}/, 'a SendGrid key'], [/\b(gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{15,})/, 'a code hosting token'], [/\bGOCSPX-[\w-]{10,}/, 'a Google client secret'], [/\bpat[A-Za-z0-9]{14}\.[a-f0-9]{30,}/, 'an Airtable token'], [/\b(ntn_|secret_)[A-Za-z0-9]{30,}/, 'a Notion token'], [/\bpat-(na|eu)\d-[\w-]{20,}/, 'a HubSpot token'], [/\bxkeysib-\w{20,}/, 'a Brevo key'], [/hooks\.slack\.com\/services\/T\w+\/B\w+\/\w+/, 'a Slack webhook'], [/discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]{20,}/, 'a Discord webhook'], [/-----BEGIN [A-Z ]*PRIVATE KEY/, 'a private key'], [/\b(mongodb(\+srv)?|postgres(ql)?|mysql):\/\/[^\s:@/"']+:[^\s@"'{]+@/, 'a database password']];
-  for (const [r, what] of rules) if (r.test(t)) return what;
-  for (const m of t.matchAll(/\beyJ[\w-]+\.(eyJ[\w-]+)\.[\w-]+/g)) { try { if (JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/'))).role === 'service_role') return 'a Supabase service key'; } catch { } }
-  return null;
-}
 export function envNeeds(pr) {
   const d = dataOf(pr), out = {};
   if (!usesServer(d)) return out;
@@ -285,6 +280,7 @@ export async function contentPolicy(pr, files) {
     }
     if (/^js\/(pages\/|main\.js)/.test(f.path) || f.path.endsWith('.html')) for (const m of f.text.matchAll(/(?:fetch\(|import\(|"src":)\s*['"`]?(https:\/\/[^'"`\s]+)/g)) { add('connect', originOf(m[1])); if (m[0].startsWith('import')) add('script', originOf(m[1])); }
   }
+  hostsOf(pr).forEach((h) => add('connect', h));
   if (d.db === 'supabase') { const o = originOf(d.supabase.url); if (o) add('connect', `${o} ${o.replace('https:', 'wss:')}`); }
   if (d.turnstile) add('script', 'https://challenges.cloudflare.com');
   widgetsOn(d).forEach(([k]) => Object.entries(WIDGETS[k][5]).forEach(([a, b]) => add(a, b)));

@@ -8,10 +8,11 @@
   const safeNext = (v) => { try { const u = new URL(asked || v || cfg.afterSignIn || 'index.html', document.baseURI); return u.origin === location.origin ? u.href : new URL('index.html', document.baseURI).href; } catch { return new URL('index.html', document.baseURI).href; } };
   const asked = new URLSearchParams(location.search).get('next');
   const SB = { microsoft: 'azure', linkedin: 'linkedin_oidc', slack: 'slack_oidc' };
+  const LATER = 'This works once the site is online or running with npm run dev.';
   let mePromise = null;
 
   async function ask(path, method = 'GET', body, captcha) {
-    if (cfg.preview) throw new Error('This works once the site is online or running with npm run dev.');
+    if (cfg.preview) throw new Error(LATER);
     const headers = {};
     if (body) headers['Content-Type'] = 'application/json';
     if (captcha) headers['X-Turnstile'] = captcha;
@@ -23,6 +24,9 @@
   }
   const check = ({ data, error }) => { if (error) { console.error(error); throw new Error(error.code === '23505' ? 'That already exists.' : error.code === 'PT429' ? 'Too many requests. Please wait a little and try again.' : error.code === '42501' ? 'You are not allowed to do that.' : error.code && /^2[23]/.test(error.code) ? 'Please check what you entered.' : error.message && !error.code ? error.message : 'Something went wrong. Please try again.'); } return data; };
 
+  // Supabase leaves out rows people may not touch, without calling it an error
+  const touched = (r) => { if (!check(r).length) throw new Error('That could not be found, or you are not allowed to change it.'); };
+
   const auth = {
     user: () => (mePromise ||= (async () => {
       if (!sb) return cfg.auth ? ask('auth/me') : null;
@@ -31,12 +35,19 @@
       const admin = cfg.blog ? (await sb.rpc('webby_is_admin')).data === true : undefined; // UI only, the database enforces access
       return { id: data.user.id, email: data.user.email, name: (data.user.user_metadata || {}).full_name || data.user.email, admin };
     })().catch(() => null)),
+    // f hears who is signed in now, and again when that changes
+    async watch(f) {
+      let was = await auth.user(); f(was); if (!sb) return;
+      // asking Supabase anything from inside its own callback hangs, so step out of it first
+      sb.auth.onAuthStateChange((e) => { if (['SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED'].includes(e)) setTimeout(async () => { if (e !== 'SIGNED_IN' || !was) mePromise = null; const now = await auth.user(); if ((now && now.id) !== (was && was.id)) { was = now; f(now); } }); });
+    },
     async signInWith(provider, next) {
+      if (cfg.preview && !sb) throw new Error(LATER);
       if (sb) return check(await sb.auth.signInWithOAuth({ provider: SB[provider] || provider, options: { redirectTo: safeNext(next) } }));
       const u = new URL(safeNext(next)); location.href = `/api/auth/start/${encodeURIComponent(provider)}?next=${encodeURIComponent(u.pathname + u.search)}`;
     },
-    async signIn(email, password, captchaToken) { return check(await sb.auth.signInWithPassword({ email, password, options: { captchaToken } })); },
-    async signUp(email, password, captchaToken, next) { return check(await sb.auth.signUp({ email, password, options: { captchaToken, emailRedirectTo: safeNext(next) } })); },
+    async signIn(email, password, captchaToken) { const d = check(await sb.auth.signInWithPassword({ email, password, options: { captchaToken } })); mePromise = null; return d; },
+    async signUp(email, password, captchaToken, next) { const d = check(await sb.auth.signUp({ email, password, options: { captchaToken, emailRedirectTo: safeNext(next) } })); mePromise = null; return d; },
     async magicLink(email, captchaToken, next) { return check(await sb.auth.signInWithOtp({ email, options: { captchaToken, emailRedirectTo: safeNext(next) } })); },
     async forgot(email, captchaToken, page) { return check(await sb.auth.resetPasswordForEmail(email, { captchaToken, redirectTo: safeNext(page) })); },
     async newPassword(password) { return check(await sb.auth.updateUser({ password })); },
@@ -56,8 +67,8 @@
       },
       async get(id) { const [r] = sb ? check(await sb.from(name).select(['id', 'created_at', ...t.fields].join(',')).eq('id', id)) : await ask(`data/${name}/${encodeURIComponent(id)}`); if (!r) throw new Error('That could not be found.'); return r; },
       async add(row, captcha, back) { if (!sb) return ask(`data/${name}`, 'POST', row, captcha); if (back) return check(await sb.from(name).insert(row).select('id').single()); check(await sb.from(name).insert(row)); return null; },
-      async change(id, row) { if (sb) check(await sb.from(name).update(row).eq('id', id)); else await ask(`data/${name}/${encodeURIComponent(id)}`, 'PATCH', row); },
-      async remove(id) { if (sb) check(await sb.from(name).delete().eq('id', id)); else await ask(`data/${name}/${encodeURIComponent(id)}`, 'DELETE'); },
+      async change(id, row) { if (sb) touched(await sb.from(name).update(row).eq('id', id).select('id')); else await ask(`data/${name}/${encodeURIComponent(id)}`, 'PATCH', row); },
+      async remove(id) { if (sb) touched(await sb.from(name).delete().eq('id', id).select('id')); else await ask(`data/${name}/${encodeURIComponent(id)}`, 'DELETE'); },
     };
   };
   async function connect(name, args = {}, captcha) {
